@@ -62,6 +62,7 @@ unless defined?(Minitest::Test)
 end
 
 require 'notify_fcm'
+require 'rbconfig'
 require 'stringio'
 require 'tempfile'
 Dir[File.expand_path('support/*.rb', __dir__)].sort.each { |file| require file }
@@ -176,8 +177,10 @@ module TestHelpers
   # On Ruby 2.1 and 2.2 the standard library's openssl extension leaves @npn_protocols and @npn_select_cb unset and
   # SSLContext#setup reads them, so every TLS connection (the client's and the test server's) prints this warning under
   # ruby -w, from net/http.rb and openssl/ssl.rb. $stderr is swapped here, so the lines would land in the capture:
-  # exactly those lines are dropped, every other line stays.
-  STDLIB_NPN_WARNING = /: warning: instance variable @npn_(?:protocols|select_cb) not initialized$/
+  # exactly those lines are dropped, every other line stays. The match is anchored to the standard library's own files,
+  # so a line from lib/ (or one glued to other output) with the same text is kept.
+  STDLIB_NPN_WARNING =
+    %r{\A#{Regexp.escape(RbConfig::CONFIG['rubylibdir'])}/(?:net/http|openssl/ssl)\.rb:\d+: warning: instance variable @npn_(?:protocols|select_cb) not initialized\z}
 
   def capture_stderr
     original = $stderr

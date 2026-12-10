@@ -42,11 +42,15 @@ class WarningsGateTest < NotifyFcmTest
 
   # capture_stderr drops exactly the standard library's @npn_* warnings of Ruby 2.1 and 2.2; any other line stays.
   def test_CC_23_capture_stderr_drops_only_the_standard_librarys_npn_warnings
-    npn = "/usr/lib/ruby/net/http.rb:1: warning: instance variable @npn_protocols not initialized\n" \
-          "/usr/lib/ruby/openssl/ssl.rb:2: warning: instance variable @npn_select_cb not initialized\n"
+    libdir = RbConfig::CONFIG['rubylibdir']
+    npn = "#{libdir}/net/http.rb:1: warning: instance variable @npn_protocols not initialized\n" \
+          "#{libdir}/openssl/ssl.rb:2: warning: instance variable @npn_select_cb not initialized\n"
     kept = "#{LIB_DIR}legacy.rb:3: warning: instance variable @npn_protocols not initialized extra\n" \
            "#{LIB_DIR}legacy.rb:4: warning: instance variable @other not initialized\n" \
            "#{LIB_DIR}legacy.rb:5: warning: from lib\n" \
+           "#{LIB_DIR}legacy.rb:6: warning: instance variable @npn_protocols not initialized\n" \
+           "NOTIFY_FCM notice text #{libdir}/net/http.rb:7: warning: instance variable @npn_protocols not initialized\n" \
+           "#{libdir}/openssl/ssl.rb:8: warning: instance variable @npn_select_cb not initialized[notify_fcm] NOTICE: glued\n" \
            "plain output\n"
     assert_equal '', capture_stderr { $stderr.print npn }
     assert_equal kept, capture_stderr { $stderr.print npn + kept }

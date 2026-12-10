@@ -248,8 +248,12 @@ prints one notice naming the account it picked up.
 * `httparty` is not loaded any more (it would bring back a vulnerable dependency): add `gem 'httparty'` to your Gemfile and
   require it if your own code calls HTTParty.
 * Stubs of `https://fcm.googleapis.com/fcm/send` (WebMock, VCR) must be re-recorded against the v1 endpoint.
-* `NOTIFY_FCM.get`, `.post` and the other request methods of HTTParty are not provided (they only reached the removed legacy
-  endpoint): call HTTParty itself.
+* `NOTIFY_FCM.get`, `.post` and HTTParty's other request methods are not provided: with a path they went to 1.x's
+  `base_uri`, `https://fcm.googleapis.com/fcm`, and code that used them, with a path or another URL, should call HTTParty
+  itself.
+* HTTParty's class settings that 2.0 does not use (`headers`, `base_uri`, `format` and the rest) are accepted and ignored with one
+  notice per name and return nil, also when called to read a value, so `NOTIFY_FCM.headers.merge(...)` raises
+  `NoMethodError`; `NOTIFY_FCM.default_options` holds only what your code set (1.x's held the legacy `base_uri`).
 * `verify: false` and `debug_output` are ignored (TLS verification is always on); use `ca_file` for a private CA. The server key is not
   shown in `inspect` any more.
 * A `color` that is not `#rrggbb` and a `priority` other than `high`/`normal` are dropped with a notice instead of being sent.

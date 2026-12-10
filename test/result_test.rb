@@ -182,4 +182,25 @@ class ResultTest < NotifyFcmTest
     assert_equal ['tok-1'], failed.pending_tokens
     assert_kind_of RuntimeError, failed.error
   end
+
+  # NF-13: every field comes from the filtered document, and a token that occurs twice in one String is replaced twice.
+  def test_NF_13_every_result_field_is_filtered_and_a_repeated_token_is_replaced_each_time
+    secret = 'ya29.a/b+c'
+    failure = { 'error' => { 'code' => 400, 'message' => "#{secret} and #{secret}", 'status' => secret,
+                             'details' => [{ '@type' => FCM, 'errorCode' => secret }] } }
+    result = NotifyFcm::Result.new(400, JSON.generate(failure), {}, 'token', 'tok-1', [secret])
+    assert_equal '[FILTERED] and [FILTERED]', result.error_message
+    assert_equal %w[[FILTERED] [FILTERED]], [result.error_status, result.error_code]
+    ok = NotifyFcm::Result.new(200, JSON.generate('name' => "projects/p/messages/#{secret}"), {}, 'token', 'tok-1', [secret])
+    assert_equal ['projects/p/messages/[FILTERED]', '[FILTERED]'], [ok.name, ok.message_id]
+  end
+
+  # NF-31: a JSON escape that decodes to invalid UTF-8 (a lone surrogate) is replaced like an invalid byte, so
+  # filtering it, and the error text built from the Result, cannot raise on any Ruby.
+  def test_NF_31_a_lone_surrogate_escape_in_the_answer_is_replaced_before_filtering
+    body = '{"error":{"code":400,"message":"\\udc80 ya29.x","status":"INVALID_ARGUMENT"}}'
+    result = NotifyFcm::Result.new(400, body, {}, 'token', 'tok-1', ['ya29.x'])
+    assert result.error_message.valid_encoding?
+    assert_match(/\A�+ \[FILTERED\]\z/, result.error_message)
+  end
 end

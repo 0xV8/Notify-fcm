@@ -25,6 +25,13 @@ class EncodeOnlyFacade < NOTIFY_FCM
   end
 end
 
+# A 1.x subclass with its own, unrelated image, data and click_action accessors (message_body not overridden). A
+# subclass keeps the class options it copied when defined and those it has read (HTTParty's rule, NF-89), so tests
+# that load one give it explicit options.
+class OwnAccessorsFacade < NOTIFY_FCM
+  attr_accessor :data, :image, :click_action
+end
+
 # A 1.x subclass that owns the names the facade could be tempted to use: a client and a dry run of its own, and
 # private helpers called transport, connect, build_client and dry_client.
 class OwnNamesFacade < NOTIFY_FCM
@@ -502,7 +509,7 @@ class LegacySerializationTest < NotifyFcmTest
   def test_CC_60_every_instance_variable_and_private_method_the_facade_adds_carries_the_notify_fcm_prefix
     unprefixed = NOTIFY_FCM.private_instance_methods(false).reject { |name| name.to_s.start_with?('notify_fcm_') } - PRIVATE_ALLOW_LIST
     assert_empty unprefixed, 'private methods of NOTIFY_FCM without the notify_fcm_ prefix'
-    one_x = [:@api_key, :@options] + [:body, :title, :icon, :sound, :vibrate, :color, :priority, :image, :data, :click_action].map { |name| "@#{name}".to_sym }
+    one_x = [:@api_key, :@options] + [:body, :title, :icon, :sound, :vibrate, :color, :priority].map { |name| "@#{name}".to_sym }
     fcm = legacy(@emulator.account.to_h, dry_run: true)
     capture_stderr { fcm.send_notification(%w[ok-1]) }
     own = fcm.instance_variables - one_x
@@ -512,6 +519,49 @@ class LegacySerializationTest < NotifyFcmTest
     assert(NOTIFY_FCM.const_get(:INTERNAL_VARIABLES).all? { |name| name.to_s.start_with?('@notify_fcm_') })
   end
 
+  # NF-87: the accessors 2.0 adds keep prefixed variables and the default message_body reads those, never the methods.
+  def test_NF_87_a_subclass_with_its_own_image_data_and_click_action_accessors_sends_only_1x_fields
+    fcm = capture_stderr_value { OwnAccessorsFacade.new(@emulator.account.to_h, endpoint: @emulator.url, token_uri: @emulator.token_uri, ca_file: TestTls.ca_file) }
+    fcm.body = 'B'
+    fcm.data = { 'k' => 'v' }
+    fcm.image = 'https://example.com/i.png'
+    fcm.click_action = 'https://example.com/go'
+    assert_sends fcm
+    message = sent
+    assert_equal({ 'body' => 'B' }, message['notification'])
+    refute_includes message.keys, 'data'
+    refute_includes message['webpush'].to_s, 'example.com'
+  end
+
+  def test_NF_87_the_added_accessors_are_sent_and_survive_yaml_and_marshal
+    fcm = legacy(@emulator.account.to_h)
+    fcm.image = 'https://example.com/i.png'
+    fcm.data = { 'k' => 'v' }
+    fcm.click_action = 'https://example.com/go'
+    assert_equal [:@notify_fcm_click_action, :@notify_fcm_data, :@notify_fcm_image],
+                 (fcm.instance_variables & [:@notify_fcm_image, :@notify_fcm_data, :@notify_fcm_click_action]).sort
+    assert_sends fcm
+    assert_equal 'https://example.com/i.png', sent['notification']['image']
+    assert_equal({ 'k' => 'v' }, sent['data'])
+    round_trips(fcm).each do |format, loaded|
+      assert_equal ['https://example.com/i.png', { 'k' => 'v' }, 'https://example.com/go'],
+                   [loaded.image, loaded.data, loaded.click_action], format
+      assert_sends loaded
+      assert_equal({ 'k' => 'v' }, sent['data'], format)
+    end
+  end
+
+  def test_NF_87_a_1x_yaml_document_of_a_subclass_holding_data_loads_and_sends_without_it
+    document = "--- !ruby/object:OwnAccessorsFacade\napi_key: #{LEGACY_KEY}\nbody: Old body\n" \
+               "options:\n  :endpoint: #{@emulator.url}\n  :token_uri: #{@emulator.token_uri}\n  :ca_file: #{TestTls.ca_file}\n" \
+               "data:\n  k: v\nimage: https://example.com/i.png\n"
+    loaded = capture_stderr_value { yaml_load(document) }
+    assert_equal({ 'k' => 'v' }, loaded.data)
+    assert_sends loaded
+    refute_includes sent.keys, 'data'
+    assert_equal({ 'body' => 'Old body' }, sent['notification'])
+  end
+
   def test_NF_91_dup_and_clone_keep_working
     fcm = legacy(@emulator.account.to_h)
     fcm.title = 'T'
@@ -519,5 +569,21 @@ class LegacySerializationTest < NotifyFcmTest
       assert_equal 'T', copy.title
       assert_sends copy
     end
+  end
+
+  def test_NF_87_the_added_readers_print_no_warning_before_a_value_is_set
+    fcm = legacy(@emulator.account.to_h)
+    values = nil
+    output = capture_stderr do
+      verbose = $VERBOSE
+      $VERBOSE = true
+      begin
+        values = [fcm.image, fcm.data, fcm.click_action]
+      ensure
+        $VERBOSE = verbose
+      end
+    end
+    assert_equal [nil, nil, nil], values
+    assert_equal '', output
   end
 end

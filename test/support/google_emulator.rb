@@ -12,7 +12,7 @@ class GoogleEmulator
   FCM_ERROR = 'type.googleapis.com/google.firebase.fcm.v1.FcmError'
   SCENARIOS = [:ok, :unregistered, :invalid_token, :payload_error, :sender_mismatch, :third_party, :unauthenticated,
                :permission_denied, :quota, :unavailable, :internal, :html, :redirect, :oversize, :hangup, :slow,
-               :garbage, :truncated, :gzip_garbage, :non_json, :quoting_payload, :echo_payload, :echo_forbidden,
+               :garbage, :truncated, :gzip_garbage, :non_json, :quoting_payload, :echo_payload, :echo_forbidden, :echo_escaped,
                :stalled_body, :bad_length, :garbled_notfound, :garbled_denied, :garbled_payload, :slow_unauthenticated, :close_header,
                :third_party_denied, :unspecified, :hold, :numeric_id, :throttled, :gated_unauthenticated, :gated_unavailable, :gated_ok].freeze
   JSON_HEADERS = { 'Content-Type' => 'application/json; charset=UTF-8' }.freeze
@@ -92,6 +92,11 @@ class GoogleEmulator
   # Makes every access token issued so far invalid, as Google does after expiry or revocation.
   def revoke_tokens
     @lock.synchronize { @valid_tokens.clear }
+  end
+
+  # Makes a token that a token_provider returns valid for the send route.
+  def accept_token(value)
+    @lock.synchronize { @valid_tokens[value] = true }
   end
 
   # Access tokens issued so far.
@@ -216,6 +221,7 @@ class GoogleEmulator
     when :quoting_payload then quoting_payload
     when :echo_payload
       fcm_error(400, 'INVALID_ARGUMENT', "Token Bearer #{bearer} denied", 'INVALID_ARGUMENT')
+    when :echo_escaped then echo_escaped(bearer)
     when :echo_forbidden then error_reply(403, 'PERMISSION_DENIED', "Token Bearer #{bearer} denied")
     when :stalled_body then TestServer::Truncated.new(200, JSON_HEADERS, 100, '{"name"', @slow_seconds)
     when :bad_length then TestServer::Raw.new("HTTP/1.1 200 OK\r\nContent-Length: abc\r\n\r\n")
@@ -277,6 +283,16 @@ class GoogleEmulator
     details = [{ '@type' => 'type.googleapis.com/google.rpc.BadRequest', 'fieldViolations' => [] },
                { '@type' => FCM_ERROR, 'errorCode' => 'INVALID_ARGUMENT' }]
     json_reply(400, 'error' => { 'code' => 400, 'message' => message, 'status' => 'INVALID_ARGUMENT', 'details' => details })
+  end
+
+  # An error that echoes the Bearer token as JSON escapes it (every '/' as '\\/', the first character as \\uXXXX), in the
+  # message, in a nested detail and as a Hash key.
+  def echo_escaped(bearer)
+    escaped = ('\\u%04x' % bearer[0].ord) + bearer[1..-1].gsub('/', '\\/')
+    body = "{\"error\":{\"code\":400,\"message\":\"Token #{escaped} denied\",\"status\":\"INVALID_ARGUMENT\"," \
+           "\"details\":[{\"@type\":\"#{FCM_ERROR}\",\"errorCode\":\"INVALID_ARGUMENT\"," \
+           "\"meta\":{\"#{escaped}\":[\"#{escaped}\"]}}]}}"
+    [400, JSON_HEADERS, body]
   end
 
   # An error document whose message holds a byte that is not valid UTF-8.

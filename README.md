@@ -234,7 +234,9 @@ Code written for notify_fcm 1.x keeps running on 2.0, on the FCM HTTP v1 API.
 `vibrate`, `color`, `priority`), `send_notification`, `fcm.send(tokens)` and `fcm.send(token)`, `build_body`, `message_body`,
 `response_builder` and `parse_response` (subclasses that override them), the 1.x return shape (`multicast_id` is an Integer),
 1.x error names, the options `:timeout`, `:open_timeout`, `:read_timeout`, `:http_proxy*` and `:ssl_ca_file`, HTTParty-style
-class configuration, 60 s timeouts without retries, a quiet log, and `require 'notify_fcm'` loading `cgi`.
+class configuration, 60 s timeouts without retries, a quiet log, and `require 'notify_fcm'` loading `cgi`. A subclass's own
+`image`, `data` or `click_action` is sent only by its own `message_body` or `build_body`, as with 1.x: the facade itself
+sends only values set through its own accessors.
 
 **The one required step:** Google removed server keys, so create a service-account key (Firebase console > Project settings >
 Service accounts > Generate new private key; the account needs the *Firebase Cloud Messaging API Admin* role, which the default
@@ -254,6 +256,8 @@ prints one notice naming the account it picked up.
 * HTTParty's class settings that 2.0 does not use (`headers`, `base_uri`, `format` and the rest) are accepted and ignored with one
   notice per name and return nil, also when called to read a value, so `NOTIFY_FCM.headers.merge(...)` raises
   `NoMethodError`; `NOTIFY_FCM.default_options` holds only what your code set (1.x's held the legacy `base_uri`).
+* A timeout that is not an Integer or a Float greater than zero, such as a String from `ENV` or 0, is ignored with a notice,
+  and `:timeout` or the 60 s default applies (1.x ignored a String; most zero or negative values made every 1.x send fail).
 * `verify: false` and `debug_output` are ignored (TLS verification is always on); use `ca_file` for a private CA. The server key is not
   shown in `inspect` any more.
 * A `color` that is not `#rrggbb` and a `priority` other than `high`/`normal` are dropped with a notice instead of being sent.
@@ -268,7 +272,8 @@ see [CONTRIBUTING.md](CONTRIBUTING.md#compatibility-points) for the compatibilit
 ## Security notes
 
 * TLS verification is always on; only `https` endpoints are accepted; redirects are never followed.
-* Secrets (private key, signed assertion, access token) never appear in `inspect`, error messages or error causes.
+* Secrets (private key, signed assertion, access token) never appear in `inspect`, error messages, error causes or `Result`
+  fields such as `raw` and `error_message`, also when a server echoes them.
 * A credentials file may only name Google's token endpoints.
 * Response bodies are capped at 1 MiB; connections have open, read and write timeouts.
 

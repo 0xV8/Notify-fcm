@@ -362,7 +362,7 @@ module NotifyFcm
     def post(session, body, type, target)
       headers = { 'Authorization' => "Bearer #{session.token}", 'Content-Type' => 'application/json; charset=UTF-8' }
       response = session.connection.post(@path, headers, body)
-      Result.new(response.status, response.body, response.headers, type, target)
+      Result.new(response.status, response.body, response.headers, type, target, [session.token])
     rescue TransportError => e
       # FCM answered 200 and only the rest of the response was lost: the message was accepted, so it is never retried.
       raise unless e.status == 200

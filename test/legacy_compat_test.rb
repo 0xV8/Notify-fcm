@@ -304,6 +304,51 @@ class LegacyCompatTest < NotifyFcmTest
     refute_empty proxy.requests, 'the sends went through the proxy'
   end
 
+  # NF-80: HTTParty applied a timeout only when it was an Integer or a Float; anything else was ignored.
+  def test_NF_80_a_timeout_that_is_not_an_integer_or_a_float_is_ignored_with_one_notice
+    emulator = start_emulator
+    options = { endpoint: emulator.url, token_uri: emulator.token_uri, ca_file: TestTls.ca_file }
+    fcm = nil
+    output = capture_stderr do
+      fcm = NOTIFY_FCM.new(emulator.account.to_h, options.merge(timeout: '5', read_timeout: Rational(1, 2)))
+      NOTIFY_FCM.new(emulator.account.to_h, options.merge(open_timeout: '9'))
+    end
+    assert_equal 1, output.scan('ignores a timeout option').size
+    fcm.body = 'B'
+    assert_equal 1, fcm.send_notification('ok-1')[:response]['success']
+    assert_equal 60, connection_options_of(fcm)[:read_timeout]
+    assert_equal 60, connection_options_of(fcm)[:open_timeout]
+  end
+
+  def test_NF_80_a_class_level_timeout_that_is_a_string_is_ignored
+    emulator = start_emulator
+    subclass = Class.new(NOTIFY_FCM) { default_timeout '5' }
+    fcm = nil
+    output = capture_stderr do
+      fcm = subclass.new(emulator.account.to_h, endpoint: emulator.url, token_uri: emulator.token_uri,
+                                                 ca_file: TestTls.ca_file)
+    end
+    assert_includes output, 'ignores a timeout option'
+    assert_equal [60, 60, 60], connection_options_of(fcm).values_at(:open_timeout, :read_timeout, :write_timeout)
+    fcm.body = 'B'
+    assert_equal 1, fcm.send_notification('ok-1')[:response]['success']
+  end
+
+  def test_NF_80_integer_and_float_timeouts_above_zero_apply_and_others_are_ignored
+    emulator = start_emulator
+    options = { endpoint: emulator.url, token_uri: emulator.token_uri, ca_file: TestTls.ca_file }
+    fcm = nil
+    capture_stderr { fcm = NOTIFY_FCM.new(emulator.account.to_h, options.merge(timeout: 7, open_timeout: 2.5)) }
+    assert_equal 7, connection_options_of(fcm)[:read_timeout]
+    assert_equal 2.5, connection_options_of(fcm)[:open_timeout]
+    capture_stderr do
+      fcm = NOTIFY_FCM.new(emulator.account.to_h, options.merge(open_timeout: 0, write_timeout: -1, read_timeout: 0.0))
+    end
+    assert_equal [60, 60, 60], connection_options_of(fcm).values_at(:open_timeout, :read_timeout, :write_timeout)
+    fcm.body = 'B'
+    assert_equal 1, fcm.send_notification('ok-1')[:response]['success']
+  end
+
   # SF-B (NF-89): HTTParty's inheritance rule. A subclass starts with a copy of its parent's options; each read merges
   # the parent's current options under its own and keeps the result.
   def test_NF_89_settings_a_parent_gains_later_reach_its_subclasses_on_their_next_read
@@ -1073,5 +1118,17 @@ class LegacyCompatTest < NotifyFcmTest
     assert_equal Encoding::UTF_8, data['binary'].encoding
     fcm.data = { 'broken' => { 'text' => "\xFF\xFE" } }
     assert_equal({ status: 'failed', response: 'Json Fields are invalid' }, fcm.send_notification(['ok-2']))
+  end
+
+  def test_NF_80_the_notice_never_shows_the_value_and_nil_means_the_default_without_a_notice
+    emulator = start_emulator
+    options = { endpoint: emulator.url, token_uri: emulator.token_uri, ca_file: TestTls.ca_file }
+    fcm = nil
+    quiet = capture_stderr { fcm = NOTIFY_FCM.new(emulator.account.to_h, options.merge(timeout: nil, open_timeout: nil)) }
+    refute_includes quiet, 'ignores a timeout'
+    assert_equal 60, connection_options_of(fcm)[:open_timeout]
+    output = capture_stderr { NOTIFY_FCM.new(emulator.account.to_h, options.merge(timeout: 'from-env-5')) }
+    assert_includes output, 'ignores a timeout option'
+    refute_includes output, 'from-env-5'
   end
 end

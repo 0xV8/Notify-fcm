@@ -72,6 +72,7 @@ module NotifyFcm
 
       def failure_text(status, data)
         parts = [data['error'], data['error_description']].select { |part| part.is_a?(String) && !part.empty? }
+        parts = parts.map { |part| NotifyFcm.utf8_text(part) }
         parts.empty? ? "HTTP #{status}" : parts.join(': ')
       end
 

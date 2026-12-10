@@ -211,7 +211,34 @@ class NOTIFY_FCM
     end
   end
 
-  attr_accessor :body, :title, :icon, :sound, :vibrate, :color, :priority, :image, :data, :click_action
+  attr_accessor :body, :title, :icon, :sound, :vibrate, :color, :priority
+
+  # The accessors 2.0 adds keep their values in prefixed variables, and message_body reads those variables, never these
+  # methods, so a 1.x subclass's own image, data or click_action is sent only by its own message_body or build_body.
+  # The readers use notify_fcm_variable: reading an unset variable directly warns under -w on Ruby 2.x.
+  def image
+    notify_fcm_variable(:@notify_fcm_image)
+  end
+
+  def image=(value)
+    @notify_fcm_image = value
+  end
+
+  def data
+    notify_fcm_variable(:@notify_fcm_data)
+  end
+
+  def data=(value)
+    @notify_fcm_data = value
+  end
+
+  def click_action
+    notify_fcm_variable(:@notify_fcm_click_action)
+  end
+
+  def click_action=(value)
+    @notify_fcm_click_action = value
+  end
 
   # +api_key+ is a service account (file path, JSON text, Hash or IO). Anything else, a legacy server key included,
   # is replaced by the service account that GOOGLE_APPLICATION_CREDENTIALS names; without one the instance is created
@@ -272,6 +299,9 @@ class NOTIFY_FCM
   def message_body
     notification = { body: body, title: title, icon: icon, sound: sound, vibrate: vibrate != false, color: color,
                      priority: priority }
+    image = notify_fcm_variable(:@notify_fcm_image)
+    click_action = notify_fcm_variable(:@notify_fcm_click_action)
+    data = notify_fcm_variable(:@notify_fcm_data)
     notification[:image] = image unless image.nil?
     notification[:click_action] = click_action unless click_action.nil?
     message = { notification: notification }
@@ -433,14 +463,27 @@ class NOTIFY_FCM
     options = LEGACY_DEFAULTS.dup
     proxy = notify_fcm_proxy_url(settings)
     options[:proxy] = proxy unless proxy.nil?
-    TIMEOUTS.each { |name| notify_fcm_copy_option(settings, :timeout, options, name) }
+    TIMEOUTS.each { |name| notify_fcm_copy_timeout(settings, :timeout, options, name) }
     PASS_THROUGH_OPTIONS.each { |from, to| notify_fcm_copy_option(settings, from, options, to) }
-    TIMEOUTS.each { |name| notify_fcm_copy_option(settings, name, options, name) }
+    TIMEOUTS.each { |name| notify_fcm_copy_timeout(settings, name, options, name) }
     options
   end
 
   def notify_fcm_copy_option(settings, from, options, to)
     options[to] = settings[from] unless settings[from].nil?
+  end
+
+  # HTTParty applied a timeout only when it was an Integer or a Float, and 1.x still sent with a zero open_timeout on
+  # Ruby 2.0-2.2 and with any write_timeout; anything but an Integer or a Float above 0 (a String from ENV, a Rational,
+  # 0, -1) is ignored with a notice, and :timeout or the default applies. nil means the default, without a notice (NF-80).
+  def notify_fcm_copy_timeout(settings, from, options, to)
+    value = settings[from]
+    return if value.nil?
+    if (value.is_a?(Integer) || value.is_a?(Float)) && value > 0
+      options[to] = value
+    else
+      NotifyFcm::Deprecation.notice(:timeout, 'NOTIFY_FCM ignores a timeout option that is not an Integer or a Float greater than zero')
+    end
   end
 
   # 1.x passed http_proxyaddr, http_proxyport, http_proxyuser and http_proxypass to Net::HTTP; Client takes a URL.

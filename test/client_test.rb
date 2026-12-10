@@ -424,6 +424,36 @@ class ClientTest < NotifyFcmTest
     refute_includes batch.error.message, secret
   end
 
+  def test_NF_13_a_result_never_shows_the_access_token_the_server_echoed
+    setup_client(concurrency: 1)
+    result = deliver('echo_payload-1')
+    secret = @emulator.issued_tokens.first
+    assert_includes result.error_message, '[FILTERED]'
+    assert_equal 'Token Bearer [FILTERED] denied', result.error_message
+    assert_equal 400, result.status
+    refute_includes JSON.generate(result.raw), secret
+    refute_includes result.inspect, secret
+    batch = @client.deliver_all(%w[echo_payload-2], MESSAGE)
+    batch.results.each do |each|
+      assert_equal 'Token Bearer [FILTERED] denied', each.error_message
+      refute_includes JSON.generate(each.raw), secret
+    end
+  end
+
+  def test_NF_13_a_result_filters_a_token_the_server_escaped_in_its_json
+    secret = 'ab/cd+ef/gh=='
+    @emulator = start_emulator
+    @emulator.accept_token(secret)
+    client = build_client(@emulator, credentials: nil, project_id: @emulator.project_id, token_provider: lambda { secret })
+    result = client.deliver('token' => 'echo_escaped-1', 'notification' => { 'title' => 'T' })
+    assert_equal 'Token [FILTERED] denied', result.error_message
+    meta = result.raw['error']['details'].first['meta']
+    assert_equal({ '[FILTERED]' => ['[FILTERED]'] }, meta)
+    refute_includes JSON.generate(result.raw), secret
+    batch = client.deliver_all(%w[echo_escaped-2], MESSAGE)
+    assert_equal({ '[FILTERED]' => ['[FILTERED]'] }, batch.results.first.raw['error']['details'].first['meta'])
+  end
+
   # --- NF-52: interrupting deliver_all leaves nothing running ------------------------------------------------------
 
   def test_NF_52_a_timeout_stops_the_batch_and_every_worker

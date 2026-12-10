@@ -127,4 +127,13 @@ class TokenProviderTest < NotifyFcmTest
       assert_raises(NotifyFcm::AuthenticationError) { callable.access_token }
     end
   end
+
+  def test_NF_31_a_lone_surrogate_escape_from_the_token_endpoint_is_replaced
+    emulator = start_emulator
+    server = start_server { |_request| [400, { 'Content-Type' => 'application/json' }, '{"error":"invalid_grant","error_description":"\\udc80 no"}'] }
+    credentials = NotifyFcm::Credentials.load(emulator.account.to_h, server.url)
+    subject = NotifyFcm::TokenProvider::ServiceAccount.new(credentials, cert_store: TestTls.cert_store, open_timeout: 2, read_timeout: 2)
+    error = assert_raises(NotifyFcm::AuthenticationError) { subject.access_token }
+    assert error.message.valid_encoding?
+  end
 end

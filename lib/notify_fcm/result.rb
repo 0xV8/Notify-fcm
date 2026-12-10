@@ -11,12 +11,14 @@ module NotifyFcm
 
     attr_reader :status, :name, :error_status, :error_message, :retry_after, :raw
 
-    # +headers+ has lower-case names; +target_type+/+target+ describe what the message was addressed to.
-    def initialize(status, body, headers, target_type, target)
+    # +headers+ has lower-case names; +target_type+/+target+ describe what the message was addressed to. +secrets+ (the
+    # access token sent) are replaced with [FILTERED] in every String of the parsed answer, keys included, so an
+    # echo of them (also one the server escaped in its JSON) never reaches a field (NF-13).
+    def initialize(status, body, headers, target_type, target, secrets = [])
       @status = status
       @target_type = target_type
       @target = target
-      @raw = NotifyFcm.parse_json_object(body)
+      @raw = self.class.filter_document(NotifyFcm.parse_json_object(body), secrets)
       document = @raw || {}
       error = document['error']
       error = {} unless error.is_a?(Hash)
@@ -39,6 +41,18 @@ module NotifyFcm
         nil
       end
       date && [(date - Time.now).ceil, 0].max
+    end
+
+    # A copy of a parsed JSON value in which every String, Hash keys included, at any depth, is made valid UTF-8 (an
+    # escaped lone surrogate decodes to invalid UTF-8, NF-31) and has +secrets+ replaced.
+    def self.filter_document(value, secrets)
+      case value
+      when String then NotifyFcm.filter_secrets(NotifyFcm.utf8_text(value), secrets)
+      when Array then value.map { |item| filter_document(item, secrets) }
+      when Hash
+        value.inject({}) { |copy, (key, item)| copy.merge!(filter_document(key, secrets) => filter_document(item, secrets)) }
+      else value
+      end
     end
 
     def success?

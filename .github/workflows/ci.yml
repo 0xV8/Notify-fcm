@@ -42,7 +42,12 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler: none
-      - run: ruby -Ilib -Itest test/all.rb
+      - name: Tests under ruby -w (Ruby 2.0 to 2.3, where the warnings gate cannot run)
+        if: contains(fromJSON('["2.0", "2.1", "2.2", "2.3"]'), matrix.ruby)
+        run: ruby -w -Ilib -Itest test/all.rb
+      - name: Tests under the warnings gate (CC-23)
+        if: ${{ !contains(fromJSON('["2.0", "2.1", "2.2", "2.3"]'), matrix.ruby) }}
+        run: WARNINGS_GATE=1 ruby -w -Ilib -Itest test/all.rb
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: gem

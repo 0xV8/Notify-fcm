@@ -9,6 +9,49 @@ Finding IDs (`NF-A*`) refer to [`docs/research/2026-12-09-audit.md`](../research
 
 Rewrite for the FCM HTTP v1 API. **Breaking:** server keys no longer work (Google removed the legacy API in June 2024).
 
+### Fixed (sixth review round)
+- Every source that cannot be read (a Pathname or File that is missing, unreadable, a directory or closed, an IO whose
+  `read` raises) is a `ConfigurationError` without a cause, in `Client.new` and `NOTIFY_FCM.new` (NF-10, NF-80).
+  Subclasses of `NOTIFY_FCM` follow HTTParty's inheritance rule: a setting a parent gains later reaches the subclass on
+  its next read, and `default_options=` exists (NF-89). The accepted-and-ignored class methods are those of every
+  HTTParty release from 0.15.0 to 0.25.1 (33 releases), for example `resend_on_redirect` and `skip_decompression`;
+  `NOTIFY_FCM.get`, `.post` and the other request methods are not provided. A File with a path and an object with
+  `to_path` (Pathname, Tempfile) are dumped as the path even if the file is gone; a StringIO, a pipe and `$stdin`
+  cannot be dumped (NF-91). `inspect` of a loaded object that has not built its client says so (NF-91). The TLS test
+  servers set DH parameters, so the suite passes under `ruby -w` on Ruby 2.0 to 2.3 and test support adds no warnings of its own (CC-23); root-run permission
+  tests change only what they created and drop supplementary groups (CC-71).
+
+### Fixed (fifth review round)
+- A credentials file that cannot be read is a `ConfigurationError` without a cause, at construction and at a lazy
+  build; `inspect` never builds the client (NF-91). The class-level helpers of `NOTIFY_FCM` are prefixed, so a subclass
+  can define `self.configure` (NF-87, CC-60). No warnings from lib on Ruby before 3.0; CI runs the suite under the
+  warnings gate on Ruby 2.4 and later (CC-23). A leaf that opens a level when serialised counts towards the depth
+  limit (NF-40). A stream whose
+  `to_path` names no file cannot be dumped (NF-91; superseded above).
+
+### Fixed (fourth review round)
+- A message that refers back to a parent more than once is refused at once instead of taking exponential time; the
+  copy stops at the first problem (NF-40). A request body of exactly 100 message levels is sent (NF-40). `NOTIFY_FCM`
+  built from a `Pathname` or `File` can be dumped (as its path); only a stream without a path cannot (NF-91). Every
+  instance variable and private method of `NOTIFY_FCM` starts with `notify_fcm_`, so subclasses that own `client`,
+  `dry_run`, `transport` or `connect` keep working (NF-87, CC-60). Loading a dump never raises; the client is built on
+  first use and a failed build fails that send only (NF-91).
+
+### Fixed (second review round)
+- `NOTIFY_FCM` survives YAML and Marshal round trips as in 1.x; the client is rebuilt on load (NF-91). The credentials
+  are read once at `new`, so an IO, a deleted file or a changed Hash no longer break dry runs (NF-80). Request-level
+  failures of topic and condition sends are 1.x's failed hashes (NF-84); the response stand-in answers `dig`, `to_h`,
+  `each` and the rest of the parsed body (NF-87); Hash and Array `data` values follow the UTF-8 rule of messages
+  (NF-83). The warnings gate works on Ruby 2.4 to 2.6 (CC-23).
+
+### Fixed (review round)
+- No `inspect` of a connection, token provider, session, pool or client shows a proxy password or an access token
+  (NF-13). A caller's `Timeout` around `deliver_all` or a facade send fires on time: the workers are stopped and their
+  connections closed first (NF-52). A proxy that answers CONNECT with 407 or 502 is a `TransportError` (NF-31). The
+  access token is fetched before a pooled connection is taken (NF-55). A `ca_path` directory the process cannot list is
+  a `ConfigurationError` (NF-56). A `GOOGLE_APPLICATION_CREDENTIALS` file without a usable `project_id` is unusable
+  unless `:project_id` is given (NF-80).
+
 ### Added
 - `NotifyFcm::Client` (`deliver`, `deliver_all`) for the HTTP v1 API with service-account OAuth, a process-wide token
   cache, retries with backoff and `Retry-After`, one automatic token refresh after a 401, concurrent batches over
@@ -16,30 +59,54 @@ Rewrite for the FCM HTTP v1 API. **Breaking:** server keys no longer work (Googl
   delete a device token).
 - `token_provider:` to plug in any other source of access tokens.
 - `NotifyFcm::Error` hierarchy; `LegacyApiKeyError` explains how to migrate from a server key.
+- `deliver_all(tokens, message, target = 'token')`: `'fid'` sends to Firebase Installation IDs (NF-52).
+- `proxy:` (nil, false or `http://[user:password@]host:port`, also for the token endpoint) and `ca_path:` (NF-50); one
+  certificate store is built from `ca_file:`/`ca_path:` at construction (NF-56).
+- `deliver` keeps up to `concurrency` idle keep-alive connections (30 s idle limit; closed on errors, timeouts and
+  `Connection: close`; all idle ones closed after a `TransportError`; fork-safe) and `Client#close` (NF-55): a warm send
+  costs 0.66 ms instead of 5.4 ms locally.
+- Local checks that FCM would reject: `android.data` and `webpush.data` must be string maps, reserved top-level `data`
+  keys (`from`, `message_type`, `google.*`, `gcm.notification.*`), `android` together with `androidV2` (NF-43, NF-44).
+- Legacy facade, see CHANGELOG "Changed": 1.x's `build_body`, `message_body`, `response_builder` and `parse_response`
+  are back, `NOTIFY_FCM.default_options` and HTTParty-style class configuration (NF-87, NF-89), the
+  `GOOGLE_APPLICATION_CREDENTIALS` route (NF-80), `[notify_fcm] NOTICE:` lines (NF-88), `bench/` (not packaged).
+- Facade (review round): `dry_run` in a `build_body` result and the `:validate_only`/`:dry_run` options are dry runs with
+  the legacy dry-run answer (NF-80, NF-83, NF-84); `to`/`condition` send one message to a topic, token or condition;
+  `ReservedDataKeyError < InvalidMessageError` is raised for a reserved top-level `data` key; every legacy notification key is mapped (`badge`, `tag`, `android_channel_id`, `subtitle`, `*_loc_key`, `*_loc_args`,
+  an https `click_action` as the web push link); a reserved `data` key is a per-token `InvalidDataKey`; the facade
+  closes its connections after every send. `android_v2.data`/`androidV2.data` are checked as string maps (NF-43).
 - Opt-in live checks (`rake live`), package smoke test, 100% line and branch coverage gate, warnings gate, CI for
   Ruby 2.0 to 4.0.
 
 ### Changed
-- `NOTIFY_FCM` is a deprecated facade on top of HTTP v1. `NOTIFY_FCM.new` takes a service account (path, JSON, Hash or IO)
-  instead of a server key and prints a one-time deprecation notice. New accessors `image` and `click_action`; the method
-  `deliver` is the new name of `send_notification`.
-- The facade returns the 1.x result shape; payload errors are reported with their own name and never as
-  `InvalidRegistration`; when nothing was delivered, at least one result is
-  `SENDER_ID_MISMATCH` and every other result is a mismatch or an invalid token, the call is reported as failed, for any
-  batch size (one token included).
+- Defaults: `concurrency` 32 (was 8, throughput grows linearly up to about 32 connections), `max_retries` 4 (was 2, the
+  Admin SDK's default).
+- `NOTIFY_FCM` is a deprecated facade on top of HTTP v1 that runs the 1.x pipeline with only the transport replaced.
+  `NOTIFY_FCM.new` never raises because of credentials that a 1.x caller could pass (1.x never did): a server key, nil or any
+  other String that is neither a path to a file nor JSON text falls back to the service account that `GOOGLE_APPLICATION_CREDENTIALS` names (one notice with its `client_email`), otherwise sends return
+  `'Authentication Error!'` without network traffic and a nil key raises `ArgumentError('Api Key not Found')` at send. New
+  accessors `image` and `click_action`; the method `deliver` is the new name of `send_notification`; options of 1.x
+  (`:timeout`, `:open_timeout`, `:read_timeout`, `:http_proxy*`, `:ssl_ca_file`) are honoured with 1.x's defaults (60 s, no
+  retries). The deprecation line prints only while Ruby's deprecation warnings are enabled.
+- The facade returns the 1.x result shape: `multicast_id` is an Integer, every error is a 1.x name (payload errors are
+  `InvalidParameters`, never `InvalidRegistration`), a list element that is not a usable token is `InvalidRegistration` while
+  the others are sent, and an unknown `priority` or a `color` other than `#rrggbb` is dropped with a notice. When nothing was
+  delivered, at least one result is `SENDER_ID_MISMATCH` and every other result is a mismatch or an invalid token, the call is
+  reported as failed, for any batch size (one token included).
+- `LegacyApiKeyError` is raised for every `AAAA…:…` shape and its message names both routes; `send(token)` with a String that
+  is not a method name delivers to that token; `require 'notify_fcm'` loads `cgi` as 1.x did (`cgi/escape` on Ruby 4.0).
 - `priority` is sent as `android.priority` and `apns-priority` (it was ignored inside `notification`); `vibrate` is honoured;
   nil fields are omitted instead of being sent as `null`; a single String token is accepted; the `options` argument is accepted.
 - Gem metadata points at `github.com/0xV8/Notify-fcm` over https; the gemspec is back in the repository.
 
 ### Removed
 - The `httparty` code path and every dependency on it (NF-A2); the gem has no runtime dependencies.
-- `NOTIFY_FCM#build_body`, `#message_body`, `#response_builder`, `#parse_response`.
 - The `alias send send_notification` that replaced `Object#send` (NF-A8): `send` behaves as `Object#send` again unless
   its first argument is an Array (then it still sends, with a deprecation warning).
 - Unused `cgi` require (NF-A12); `uri` is still required, it is used to validate endpoints.
-- The HTTParty class methods of `NOTIFY_FCM` (`base_uri`, `headers`, `default_options`, `post`, `get`, ...). Replacements:
-  `base_uri` -> `NOTIFY_FCM.new(credentials, endpoint: 'https://proxy.example')` (https only); `headers` / `default_options`:
-  none (such options are ignored with a warning); `post` / `get`: none, use `NotifyFcm::Client`.
+- HTTParty is not loaded. Its class-level configuration methods are still accepted (`default_options`, `default_timeout`,
+  `http_proxy`, `ssl_ca_file`, ... work; `base_uri`, `headers`, `format`, ... are ignored with a notice), but `NOTIFY_FCM.post`
+  and `.get` are gone: use `NotifyFcm::Client`. Code that calls HTTParty itself must require it.
 
 ### Fixed
 - NF-A1 requests used the removed legacy endpoint; NF-A8 `send` override; NF-A9 unexpected HTTP statuses were returned as

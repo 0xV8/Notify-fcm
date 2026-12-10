@@ -3,11 +3,12 @@
 module NotifyFcm
   # A Google service account: client e-mail, RSA key and optional project. Secrets stay inside this object.
   class Credentials
-    LEGACY_KEY = /\A(?:AAAA[\w-]{7}:[\w-]{20,}|AIza[\w-]{35})\z/
+    LEGACY_KEY = /\A(?:AAAA[\w-]+:[\w-]+|AIza[\w-]{35})\z/
     LEGACY_KEY_MESSAGE = 'Legacy FCM server keys no longer work: Google removed the legacy FCM API in June 2024. ' \
       'Create a service account key (Firebase console > Project settings > Service accounts > ' \
-      'Generate new private key) and pass the JSON file path, JSON text or Hash as credentials. ' \
-      'See https://firebase.google.com/docs/cloud-messaging/migrate-v1'
+      'Generate new private key) and either pass the service-account JSON (file path, JSON text or Hash) instead ' \
+      'of the key or, for code that uses NOTIFY_FCM, set GOOGLE_APPLICATION_CREDENTIALS to that file and keep ' \
+      'the code unchanged. See https://firebase.google.com/docs/cloud-messaging/migrate-v1'
 
     UNUSABLE_STRING = 'credentials String is not a file path, JSON text or a known key format'
 
@@ -25,7 +26,7 @@ module NotifyFcm
       when String then read_string(source)
       else
         raise ConfigurationError, 'credentials must be a path, JSON text, Hash or IO' unless source.respond_to?(:read)
-        parse(source.read)
+        parse(read_text { source.read })
       end
     end
 
@@ -35,16 +36,47 @@ module NotifyFcm
         raise ConfigurationError, 'no credentials given and GOOGLE_APPLICATION_CREDENTIALS is not set'
       end
       raise ConfigurationError, 'GOOGLE_APPLICATION_CREDENTIALS does not name a file' unless File.file?(path)
-      parse(File.read(path))
+      parse(read_text { File.read(path) })
+    end
+
+    # True when +source+ is meant as a service account: a Hash, an IO-like object, JSON text or an existing file.
+    # Everything else (nil, a server key, any other String) is not.
+    def self.account_input?(source)
+      case source
+      when Hash then true
+      when String then usable_text?(source) && (source.strip.start_with?('{') || file?(source.strip))
+      else source.respond_to?(:read)
+      end
+    end
+
+    def self.usable_text?(text)
+      text.valid_encoding? && text.encoding.ascii_compatible?
+    end
+
+    def self.file?(path)
+      !path.include?("\0") && File.file?(path)
     end
 
     def self.read_string(text)
-      raise ConfigurationError, UNUSABLE_STRING unless text.valid_encoding? && text.encoding.ascii_compatible?
+      raise ConfigurationError, UNUSABLE_STRING unless usable_text?(text)
       stripped = text.strip
       return parse(text) if stripped.start_with?('{')
-      return parse(File.read(stripped)) if !stripped.include?("\0") && File.file?(stripped)
+      return parse(read_text { File.read(stripped) }) if file?(stripped)
       raise LegacyApiKeyError, LEGACY_KEY_MESSAGE if stripped =~ LEGACY_KEY
       raise ConfigurationError, UNUSABLE_STRING
+    end
+
+    # The text that the block reads from a credentials file or stream. A source that cannot be read (mode, removed
+    # after it was found, a directory, a closed stream) is a ConfigurationError with fixed text, raised after the
+    # rescue block so it carries no cause.
+    def self.read_text
+      text = begin
+        yield
+      rescue SystemCallError, IOError
+        nil
+      end
+      raise ConfigurationError, 'credentials cannot be read' unless text.is_a?(String)
+      text
     end
 
     def self.parse(text)

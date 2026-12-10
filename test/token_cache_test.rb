@@ -55,6 +55,6 @@ class TokenCacheTest < NotifyFcmTest
         NotifyFcm::TokenCache.fetch(KEY + [index], NOW)
       end
     end
-    assert_equal(['t49'] * 8, threads.map(&:value))
+    assert_equal(['t49'] * 8, values_of(threads))
   end
 end

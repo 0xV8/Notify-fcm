@@ -14,7 +14,7 @@ require 'uri'
 class TestServer
   Request = Struct.new(:verb, :path, :headers, :body, :connection) do
     def json
-      JSON.parse(body)
+      JSON.parse(body, max_nesting: 101)
     end
 
     def form
@@ -154,7 +154,7 @@ class TestServer
     else
       status, headers, body = reply
       write(client, status, { 'Content-Length' => body.bytesize.to_s }.merge(headers), body)
-      request.headers['connection'] != 'close'
+      request.headers['connection'] != 'close' && headers['Connection'].to_s.downcase != 'close'
     end
   end
 

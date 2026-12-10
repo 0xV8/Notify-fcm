@@ -69,10 +69,60 @@ class MessageTest < NotifyFcmTest
     end
   end
 
+  def test_NF_43_android_data_and_webpush_data_are_string_maps
+    %w[android webpush].each do |platform|
+      assert single('token' => 't', platform => { 'data' => { 'a' => 'b' } })
+      assert single('token' => 't', platform => { 'ttl' => '1s' }) # no data
+      ['x', { 'a' => 1 }, { 'a' => nil }, ['a']].each do |bad|
+        error = assert_raises(NotifyFcm::InvalidMessageError, bad.inspect) { single('token' => 't', platform => { 'data' => bad }) }
+        assert_includes error.message, "#{platform}.data"
+      end
+    end
+    assert single('token' => 't', 'android' => 'not a hash') # other checks are FCM's
+  end
+
+  def test_NF_43_reserved_top_level_data_keys_are_rejected_and_named
+    ['from', 'message_type', 'google.c.a', 'google.', 'gcm.notification.title', 'gcm.notification.'].each do |key|
+      error = assert_raises(NotifyFcm::ReservedDataKeyError, key) { single('token' => 't', 'data' => { key => 'v' }) }
+      assert_includes error.message, key.inspect
+    end
+    ['fromage', 'message_types', 'googled', 'gcm.other', 'a.google.b'].each do |key|
+      assert single('token' => 't', 'data' => { key => 'v' }), key
+    end
+    assert single('token' => 't', 'android' => { 'data' => { 'from' => 'v' } }) # only the top-level map is reserved
+  end
+
+  def test_NF_43_every_data_map_is_a_string_map_and_the_error_names_the_field_and_the_key
+    %w[data android.data android_v2.data androidV2.data webpush.data].each do |path|
+      message = lambda do |data|
+        parts = path.split('.')
+        parts.size == 1 ? { 'token' => 't', 'data' => data } : { 'token' => 't', parts[0] => { 'data' => data } }
+      end
+      assert single(message.call('k' => 'v')), path
+      error = assert_raises(NotifyFcm::InvalidMessageError, path) { single(message.call('k' => 'v', 'count' => 5)) }
+      assert_includes error.message, path
+      assert_includes error.message, '"count"'
+      error = assert_raises(NotifyFcm::InvalidMessageError, path) { single(message.call(%w[not a hash])) }
+      assert_includes error.message, path
+    end
+  end
+
   def test_NF_44_android_and_android_v2_conflict
     assert_raises(NotifyFcm::InvalidMessageError) { single('token' => 't', 'android' => {}, 'android_v2' => {}) }
     assert_kind_of NotifyFcm::Message, single('token' => 't', 'android' => {})
     assert_kind_of NotifyFcm::Message, single('token' => 't', 'android_v2' => {})
+  end
+
+  def test_NF_44_android_cannot_be_combined_with_either_spelling_of_android_v2
+    %w[android_v2 androidV2].each do |spelling|
+      assert_raises(NotifyFcm::InvalidMessageError, spelling) { single('token' => 't', 'android' => {}, spelling => {}) }
+      assert single('token' => 't', spelling => {})
+    end
+  end
+
+  def test_NF_52_the_envelope_puts_the_target_in_the_given_field
+    message = NotifyFcm::Message.new('notification' => { 'title' => 'T' }).batch!
+    assert_equal({ 'notification' => { 'title' => 'T' }, 'fid' => 'abc' }, JSON.parse(message.envelope(false, 'abc', 'fid'))['message'])
   end
 
   def test_NF_51_envelope_wraps_the_message_and_adds_validate_only_when_asked

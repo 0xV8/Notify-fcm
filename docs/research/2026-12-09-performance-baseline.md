@@ -44,5 +44,43 @@ Throughput grows linearly up to about 32 concurrent connections.
   - serialising the message once per batch: about 1% of CPU, and a byte-identical prototype showed nothing more to gain;
   - HTTP/2: it needs a dependency, as explained in FR-9 of the [API check](2026-12-09-fcm-v1-api-check.md).
 
-## After
-To be added with the phase-2 change (CC-70), using the scripts in `bench/`.
+## After (phase 2)
+
+Scripts: `bench/` (`bench/run.sh throughput|deliver [LATENCY_MS [LIB_DIR]]`; not packaged, not run in CI). Same host, same Ruby 4.0.7,
+emulator in its own process, medians of 3 runs, run back to back against the phase-1 tree (`c679909`) and the phase-2 tree. The host was
+still shared and noisy, so **CPU µs and objects per message are the reliable columns**; msg/s moves by tens of percent between runs.
+
+`deliver_all`, 1,000 tokens, no added latency:
+
+| Concurrency | msg/s before → after | CPU µs/msg before → after | objects/msg before → after |
+|---|---|---|---|
+| 1 | 570 → 1697 | 507 → 311 | 214 → 216 |
+| 8 | 1061 → 2373 | 510 → 376 | 215 → 217 |
+| 16 | 1407 → 2169 | 502 → 396 | 216 → 218 |
+| 32 | 1607 → 1961 | 511 → 433 | 218 → 220 |
+
+The batch code path did not change, so differences in these two tables are mostly run-to-run noise on a loaded host; the stable result
+is that nothing got slower and allocation per message is unchanged (about +2 objects for the `target` argument).
+
+`deliver_all`, 200 tokens, 50 ms of latency per send (internet-like):
+
+| Concurrency | msg/s before → after | CPU µs/msg before → after |
+|---|---|---|
+| 1 | 19.1 → 19.1 | 601 → 589 |
+| 8 | 145 → 141 | 704 → 710 |
+| 16 | 252 → 254 | 848 → 788 |
+| 32 | 327 → 390 | 1239 → 1110 |
+
+A single `deliver` (token cached, medians):
+
+| | before | after |
+|---|---|---|
+| wall time, no latency | 5.55 ms | 0.66 ms |
+| CPU per call | 3243 µs | 405 µs |
+| objects per call | 341 | 239 |
+| wall time with 50 ms latency | 64.7 ms | 53.1 ms |
+| first call (token cache empty, new connection) | 14.0 ms | 12.0 to 21.7 ms (noise) |
+
+A warm `deliver` is about 8× faster and uses 8× less CPU, because it no longer opens a TCP and TLS connection per call (NF-55); over the
+internet it also saves the round trips of the TCP and TLS handshakes. The first call of a process still pays the token exchange and a
+connection.

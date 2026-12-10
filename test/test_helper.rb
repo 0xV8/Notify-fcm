@@ -16,17 +16,35 @@ end
 
 if ENV['WARNINGS_GATE']
   # Records every Ruby warning that mentions a lib/ file; DEPRECATION notices that the gem prints on purpose are fine.
+  unless defined?(::Warning) && ::Warning.respond_to?(:warn)
+    abort 'warnings gate: this Ruby has no Warning.warn to hook (it exists from Ruby 2.4), so WARNINGS_GATE=1 cannot check anything'
+  end
+
   module WarningsGate
     RECORDED = []
+    PROBE = "warnings gate probe\n"
+    @probed = false
 
+    class << self
+      attr_accessor :probed
+    end
+
+    # Before Ruby 2.7 an empty **options would reach Warning.warn as an extra Hash argument.
     def warn(message, **options)
+      return WarningsGate.probed = true if message == PROBE
       RECORDED << message if message.include?(LIB_DIR) && !message.include?('DEPRECATION:')
-      super
+      options.empty? ? super(message) : super(message, **options)
     end
   end
   Warning.extend(WarningsGate)
-  # Registered before minitest/autorun, so it runs after the tests have finished.
+  # Registered before minitest/autorun, so it runs after the tests have finished. A test that replaced Warning.warn
+  # without chaining to the recorder would blind the gate, so the recorder must still be reached (CC-23).
   at_exit do
+    Warning.warn(WarningsGate::PROBE)
+    unless WarningsGate.probed
+      $stderr.puts 'warnings gate: its recorder is no longer installed (a test replaced Warning.warn without chaining)'
+      exit 1
+    end
     unless WarningsGate::RECORDED.empty?
       $stderr.puts "warnings gate: #{WarningsGate::RECORDED.size} warning(s) from lib/"
       exit 1
@@ -50,6 +68,51 @@ Dir[File.expand_path('support/*.rb', __dir__)].sort.each { |file| require file }
 
 # Helpers shared by the test classes.
 module TestHelpers
+  WAIT_SECONDS = 20
+
+  # Every wait in a test is bounded (CC-71): a thread that never finishes fails its test instead of hanging the run.
+  def join_all(threads, seconds = WAIT_SECONDS)
+    threads.each do |thread|
+      next if thread.join(seconds)
+      thread.kill
+      flunk "a thread did not finish within #{seconds} s"
+    end
+  end
+
+  def values_of(threads, seconds = WAIT_SECONDS)
+    join_all(threads, seconds)
+    threads.map(&:value)
+  end
+
+  # The batch worker threads that are alive.
+  def worker_threads
+    Thread.list.select { |thread| (thread.backtrace || []).any? { |line| line =~ /notify_fcm\/client\.rb.*work/ } }
+  end
+
+  # Polls until the block is true; fails the test after +seconds+.
+  def wait_until(seconds = WAIT_SECONDS)
+    deadline = Time.now + seconds
+    Thread.pass until yield || Time.now > deadline
+    assert yield, "condition not reached within #{seconds} s"
+  end
+
+  def bounded_pop(queue, seconds = WAIT_SECONDS)
+    Timeout.timeout(seconds) { queue.pop }
+  end
+
+  def bounded_wait(pid, seconds = WAIT_SECONDS)
+    deadline = Time.now + seconds
+    loop do
+      return $? if Process.wait(pid, Process::WNOHANG)
+      if Time.now > deadline
+        Process.kill('KILL', pid)
+        Process.wait(pid)
+        flunk "process #{pid} did not finish within #{seconds} s"
+      end
+      Thread.pass
+    end
+  end
+
   def emulators
     @emulators ||= []
   end
@@ -58,8 +121,29 @@ module TestHelpers
     @servers ||= []
   end
 
+  def proxies
+    @proxies ||= []
+  end
+
   def cleanup_servers
     (emulators.map(&:server) + servers).each(&:stop)
+    proxies.each(&:stop)
+  end
+
+  def start_proxy(refuse = nil)
+    proxy = ConnectProxy.new(refuse)
+    proxies << proxy
+    proxy
+  end
+
+  # Runs the block with Ruby's deprecation warnings switched on or off, the way NF-88 reads them.
+  def with_deprecation_warnings(enabled)
+    settable = defined?(::Warning) && ::Warning.respond_to?(:[]=)
+    previous = settable ? ::Warning[:deprecated] : $VERBOSE
+    settable ? (::Warning[:deprecated] = enabled) : ($VERBOSE = enabled)
+    yield
+  ensure
+    settable ? (::Warning[:deprecated] = previous) : ($VERBOSE = previous)
   end
 
   def account
@@ -89,16 +173,31 @@ module TestHelpers
   end
 
   # Runs the block with $stderr captured; returns what was written.
+  # On Ruby 2.1 and 2.2 the standard library's openssl extension leaves @npn_protocols and @npn_select_cb unset and
+  # SSLContext#setup reads them, so every TLS connection (the client's and the test server's) prints this warning under
+  # ruby -w, from net/http.rb and openssl/ssl.rb. $stderr is swapped here, so the lines would land in the capture:
+  # exactly those lines are dropped, every other line stays.
+  STDLIB_NPN_WARNING = /: warning: instance variable @npn_(?:protocols|select_cb) not initialized$/
+
   def capture_stderr
     original = $stderr
     $stderr = StringIO.new
     yield
-    $stderr.string
+    $stderr.string.lines.reject { |line| line.chomp =~ STDLIB_NPN_WARNING }.join
   ensure
     $stderr = original
   end
 
   # Yields the path of a temporary file holding +content+.
+  # For a forked child of a root test process: drops root's supplementary groups, then the group and the user, to
+  # "nobody" (65534). Raises when a supplementary group is left.
+  def drop_to_nobody
+    Process.groups = []
+    Process::GID.change_privilege(65_534)
+    Process::UID.change_privilege(65_534)
+    raise 'supplementary groups are left after the privilege drop' unless Process.groups.empty?
+  end
+
   def with_tempfile(content)
     file = Tempfile.new(['notify_fcm', '.json'])
     file.write(content)

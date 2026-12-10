@@ -142,7 +142,7 @@ class AuditRegressionTest < NotifyFcmTest
     assert_equal 'HTTP_302', build_client(emulator, project_id: 'other', max_retries: 0).deliver('token' => 'redirect-1').error_code
     fcm = legacy_client(emulator, project_id: 'wrong')
     refute_equal({}, fcm.send_notification(['ok-1']))
-    assert_equal 'NOT_FOUND', fcm.send_notification(['ok-1'])[:response]['results'].first['error']
+    assert_equal 'InvalidParameters', fcm.send_notification(['ok-1'])[:response]['results'].first['error']
   end
 
   def test_NF_A9_a_non_json_success_body_does_not_raise

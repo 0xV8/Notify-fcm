@@ -120,7 +120,7 @@ class ClientTest < NotifyFcmTest
 
   def test_NF_51_deliver_does_not_take_keyword_arguments
     assert_equal 1, NotifyFcm::Client.instance_method(:deliver).arity
-    assert_equal 2, NotifyFcm::Client.instance_method(:deliver_all).arity
+    assert_equal(-3, NotifyFcm::Client.instance_method(:deliver_all).arity) # the target is optional
     refute NotifyFcm::Client.instance_method(:deliver).parameters.any? { |type, _| type.to_s.start_with?('key') }
   end
 
@@ -337,7 +337,7 @@ class ClientTest < NotifyFcmTest
 
   def test_NF_50_a_client_can_be_shared_between_threads
     setup_client
-    results = Array.new(6) { |index| Thread.new { @client.deliver('token' => "ok-#{index}") } }.map(&:value)
+    results = values_of(Array.new(6) { |index| Thread.new { @client.deliver('token' => "ok-#{index}") } })
     assert results.all?(&:success?)
     assert_equal 6, sends.size
   end
@@ -425,10 +425,6 @@ class ClientTest < NotifyFcmTest
   end
 
   # --- NF-52: interrupting deliver_all leaves nothing running ------------------------------------------------------
-
-  def worker_threads
-    Thread.list.select { |thread| (thread.backtrace || []).any? { |line| line =~ /notify_fcm\/client\.rb.*work/ } }
-  end
 
   def test_NF_52_a_timeout_stops_the_batch_and_every_worker
     setup_client(concurrency: 2)

@@ -41,6 +41,11 @@ module NotifyFcm
         "client_email=#{client_email}"
       end
 
+      # The connection options can hold a proxy password, so they are never part of the inspect.
+      def inspect
+        "#<#{self.class} #{label}>"
+      end
+
       private
 
       def exchange

@@ -17,10 +17,6 @@ class BatchHardeningTest < NotifyFcmTest
                           ca_file: TestTls.ca_file, concurrency: 3)
   end
 
-  def worker_threads
-    Thread.list.select { |thread| (thread.backtrace || []).any? { |line| line =~ /notify_fcm\/client\.rb.*work/ } }
-  end
-
   def legacy_for(emulator)
     fcm = nil
     capture_stderr do
@@ -118,10 +114,70 @@ class BatchHardeningTest < NotifyFcmTest
     assert_empty worker_threads
   end
 
+  # The caller's Timeout must fire on time even though the requests in flight would take much longer.
+  def test_NF_52_an_interrupted_caller_does_not_wait_for_requests_in_flight
+    setup_client(concurrency: 2)
+    @emulator.slow_seconds = 4
+    started = Time.now
+    assert_raises(Timeout::Error) { Timeout.timeout(0.5) { @client.deliver_all(%w[slow-1 slow-2], MESSAGE) } }
+    assert_operator Time.now - started, :<, 3
+    assert_empty worker_threads
+  end
+
+  def test_NF_52_an_interrupted_facade_send_does_not_wait_for_requests_in_flight
+    emulator = start_emulator(slow_seconds: 4)
+    fcm = legacy_for(emulator)
+    assert_equal 'success', fcm.send_notification(['ok-warm'])[:status] # the access token is cached
+    started = Time.now
+    assert_raises(Timeout::Error) { Timeout.timeout(0.5) { fcm.send_notification(%w[slow-1 slow-2]) } }
+    assert_operator Time.now - started, :<, 3
+    assert_empty worker_threads
+  end
+
+  # Waits until the emulator has seen +sends+ requests and the workers that stopped the run have exited, so that only
+  # +remaining+ workers are alive.
+  def wait_for_workers(emulator, sends, remaining)
+    deadline = Time.now + 10
+    Thread.pass until (emulator.send_requests.size >= sends && worker_threads.size <= remaining) || Time.now > deadline
+  end
+
+  def test_NF_52_a_batch_stopped_while_a_401_is_in_flight_does_not_refresh_or_resend
+    setup_client(concurrency: 2, max_retries: 0)
+    batch = nil
+    runner = Thread.new { batch = @client.deliver_all(%w[gated_unauthenticated-1 unavailable-2], MESSAGE) }
+    wait_for_workers(@emulator, 1, 1) # the unavailable-2 worker has stopped the run and exited
+    @emulator.open_gate
+    join_all([runner])
+    assert_kind_of NotifyFcm::RequestError, batch.error # the first stop wins
+    assert_equal 2, @emulator.send_requests.size, 'no resend after the refresh'
+    assert_equal 1, @emulator.token_requests.size, 'no refresh'
+  end
+
+  def test_NF_52_a_batch_stopped_during_the_token_refresh_does_not_resend
+    emulator = start_emulator
+    real = NotifyFcm::TokenProvider::ServiceAccount.new(NotifyFcm::Credentials.load(emulator.account.to_h, emulator.token_uri),
+                                                         cert_store: TestTls.cert_store, open_timeout: 2, read_timeout: 2)
+    calls = 0
+    provider = lambda do
+      calls += 1
+      if calls > 1 # the refresh is in progress: now the other worker may answer, stop the run and exit
+        emulator.open_gate
+        wait_for_workers(emulator, 2, 1)
+      end
+      real.access_token
+    end
+    client = NotifyFcm::Client.new(token_provider: provider, project_id: 'test-project', endpoint: emulator.url,
+                                   ca_file: TestTls.ca_file, concurrency: 2, max_retries: 0)
+    batch = client.deliver_all(%w[unauthenticated-1 gated_unavailable-2], MESSAGE)
+    assert_kind_of NotifyFcm::RequestError, batch.error
+    assert_equal 2, emulator.send_requests.size
+    assert_equal 2, calls
+  end
+
   def test_NF_52_a_stop_during_the_token_refresh_does_not_resend
     emulator = start_emulator
     real = NotifyFcm::TokenProvider::ServiceAccount.new(NotifyFcm::Credentials.load(emulator.account.to_h, emulator.token_uri),
-                                                         ca_file: TestTls.ca_file, open_timeout: 2, read_timeout: 2)
+                                                         cert_store: TestTls.cert_store, open_timeout: 2, read_timeout: 2)
     calls = 0
     provider = lambda do
       calls += 1
@@ -140,7 +196,7 @@ class BatchHardeningTest < NotifyFcmTest
   def test_NF_52_a_fatal_worker_exception_is_raised_only_after_every_worker_has_exited
     emulator = start_emulator(slow_seconds: 0.5)
     real = NotifyFcm::TokenProvider::ServiceAccount.new(NotifyFcm::Credentials.load(emulator.account.to_h, emulator.token_uri),
-                                                         ca_file: TestTls.ca_file, open_timeout: 2, read_timeout: 2)
+                                                         cert_store: TestTls.cert_store, open_timeout: 2, read_timeout: 2)
     calls = 0
     provider = lambda do
       calls += 1
@@ -171,11 +227,12 @@ class BatchHardeningTest < NotifyFcmTest
     assert_equal %w[ok-1 ok-2], @emulator.messages.map { |body| body['message']['token'] }.sort
   end
 
-  def test_NF_80_the_facade_raises_an_argument_error_for_an_invalid_utf8_token_and_sends_nothing
+  def test_NF_82_the_facade_reports_an_invalid_utf8_token_as_invalid_registration_and_sends_the_others
     setup_client
     fcm = legacy_for(@emulator)
-    assert_raises(ArgumentError) { fcm.send_notification(['ok-1', "ab\xff"]) }
-    assert_empty @emulator.send_requests
+    response = fcm.send_notification(['ok-1', "ab\xff"])
+    assert_equal [nil, 'InvalidRegistration'], response[:response]['results'].map { |entry| entry['error'] }
+    assert_equal ['ok-1'], @emulator.messages.map { |body| body['message']['token'] }
   end
 
   # --- S5: workers actually started -----------------------------------------------------------------------------

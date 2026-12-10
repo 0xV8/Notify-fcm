@@ -23,7 +23,7 @@ class DeprecationTest < NotifyFcmTest
 
   def test_NF_88_warn_once_is_thread_safe
     output = capture_stderr do
-      Array.new(8) { Thread.new { NotifyFcm::Deprecation.warn_once(:race, 'raced') } }.each(&:join)
+      join_all(Array.new(8) { Thread.new { NotifyFcm::Deprecation.warn_once(:race, 'raced') } })
     end
     assert_equal 1, output.scan('raced').size
   end

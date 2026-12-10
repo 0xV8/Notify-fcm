@@ -37,7 +37,38 @@ module NotifyFcm
 
   # Sends messages through the FCM HTTP v1 API. Thread-safe.
   class Client
-    Session = Struct.new(:connection, :token)
+    # The connection and access token of one request sequence. A plain class: its inspect shows no token.
+    class Session
+      attr_accessor :connection, :token
+
+      def initialize(connection, token)
+        @connection = connection
+        @token = token
+      end
+
+      def inspect
+        "#<#{self.class} connection=#{@connection.inspect}>"
+      end
+    end
+
+    # What the workers of one batch share; its inspect shows no access token.
+    class Job
+      attr_reader :tokens, :message, :field, :access_token
+
+      def initialize(tokens, message, field, access_token)
+        @tokens = tokens
+        @message = message
+        @field = field
+        @access_token = access_token
+      end
+
+      def inspect
+        "#<#{self.class} tokens=#{@tokens.size} field=#{@field}>"
+      end
+    end
+
+    PROJECT_ID = /\A[a-z0-9.:-]+\z/
+    FIELDS = %w[token fid].freeze
     STOPPED_REFRESH = 'FCM rejected the access token while the batch was being stopped'
 
     # State shared by the workers of one deliver_all call (and, with size 0, the pause of a single deliver).
@@ -116,8 +147,9 @@ module NotifyFcm
     attr_reader :project_id
 
     def initialize(credentials: nil, project_id: nil, token_provider: nil, token_uri: nil, validate_only: false,
-                   concurrency: 8, open_timeout: 5, read_timeout: 15, write_timeout: 15, max_retries: 2,
-                   retry_base_delay: 1.0, max_retry_delay: 30, ca_file: nil, endpoint: FCM_ENDPOINT)
+                   concurrency: 32, open_timeout: 5, read_timeout: 15, write_timeout: 15, max_retries: 4,
+                   retry_base_delay: 1.0, max_retry_delay: 30, ca_file: nil, ca_path: nil, proxy: nil,
+                   endpoint: FCM_ENDPOINT)
       require_number(:concurrency, concurrency, Integer, 1)
       require_number(:max_retries, max_retries, Integer, 0)
       [[:open_timeout, open_timeout], [:read_timeout, read_timeout], [:write_timeout, write_timeout]].each do |pair|
@@ -127,14 +159,17 @@ module NotifyFcm
       require_number(:max_retry_delay, max_retry_delay, Numeric, 0)
       Connection.parse(endpoint)
       Connection.parse(token_uri) unless token_uri.nil?
-      raise ConfigurationError, 'ca_file does not name a file' unless ca_file.nil? || File.file?(ca_file)
+      store = Connection.build_store(ca_file, ca_path)
+      proxy_arguments = Connection.proxy_arguments(proxy)
 
       @endpoint = endpoint
       @validate_only = !!validate_only
       @concurrency = concurrency
       @policy = RetryPolicy.new(max_retries, retry_base_delay, max_retry_delay)
-      @connection_options = { ca_file: ca_file, open_timeout: open_timeout, read_timeout: read_timeout,
-                              write_timeout: write_timeout }
+      @connection_options = { cert_store: store, proxy: proxy_arguments, open_timeout: open_timeout,
+                              read_timeout: read_timeout, write_timeout: write_timeout }
+      @pool = ConnectionPool.new(concurrency, Connection::IDLE_SECONDS,
+                                 lambda { Connection.new(@endpoint, @connection_options) })
       @provider, @project_id = build_provider(credentials, project_id, token_provider, token_uri)
       validate_project_id
       @path = "/v1/projects/#{@project_id}/messages:send"
@@ -146,27 +181,40 @@ module NotifyFcm
     end
 
     # Sends one message; +message+ needs exactly one of token, fid, topic or condition.
-    # Returns a Result for every FCM response; raises AuthenticationError or TransportError.
+    # Returns a Result for every FCM response; raises AuthenticationError or TransportError. The connection is kept for
+    # the next call unless the request failed or the response said "Connection: close" (NF-55).
     def deliver(message)
       prepared = Message.new(message).single!
       type, target = prepared.target
-      session = Session.new(Connection.new(@endpoint, @connection_options), @provider.access_token)
+      access_token = @provider.access_token # before a connection is taken: a token failure must not close a healthy one
+      connection = @pool.take
+      reusable = false
       begin
-        send_message(session, prepared.envelope(@validate_only), type, target, BatchRun.new(0))
+        session = Session.new(connection, access_token)
+        result = send_message(session, prepared.envelope(@validate_only), type, target, BatchRun.new(0))
+        reusable = connection.reusable?
+        result
       ensure
-        session.connection.close
+        reusable ? @pool.give(connection) : connection.close
       end
     end
 
-    # Sends +message+ (without a target) to every token in +tokens+ using up to +concurrency+ threads.
-    def deliver_all(tokens, message)
+    # Sends +message+ (without a target) to every entry of +tokens+ using up to +concurrency+ threads. +target+ is the
+    # message field the entries are sent in: 'token' (default) or 'fid'.
+    def deliver_all(tokens, message, target = 'token')
+      field = check_field(target)
       list = check_tokens(tokens)
       prepared = Message.new(message).batch!
       return BatchResult.new(list, [], nil) if list.empty?
       run = BatchRun.new(list.size)
       access_token = run.capture(NotifyFcm::Error) { @provider.access_token }
-      launch(list, prepared, run, access_token) unless run.stopped?
+      launch(Job.new(list, prepared, field, access_token), run) unless run.stopped?
       BatchResult.new(list, run.results, run.error)
+    end
+
+    # Closes the idle connections of #deliver; the client stays usable.
+    def close
+      @pool.flush
     end
 
     def inspect
@@ -195,8 +243,14 @@ module NotifyFcm
     end
 
     def validate_project_id
-      valid = @project_id.is_a?(String) && @project_id =~ /\A[a-z0-9.:-]+\z/
+      valid = @project_id.is_a?(String) && @project_id =~ PROJECT_ID
       raise ConfigurationError, 'project_id is missing or invalid' unless valid
+    end
+
+    def check_field(target)
+      field = target.is_a?(Symbol) ? target.to_s : target
+      raise ArgumentError, "target must be 'token' or 'fid'" unless FIELDS.include?(field)
+      field
     end
 
     # Non-empty Strings that are valid UTF-8 after the same normalisation as message text; a bad token raises before
@@ -209,17 +263,22 @@ module NotifyFcm
 
     # The run is halted and every worker joined in the ensure, so an interrupted caller (Timeout, Thread#raise)
     # leaves no thread sending in the background.
-    def launch(list, prepared, run, access_token)
+    def launch(job, run)
       queue = Queue.new
-      list.each_index { |index| queue << index }
+      job.tokens.each_index { |index| queue << index }
       workers = []
+      finished = false
       begin
-        [@concurrency, list.size].min.times do
-          workers << Thread.new { guarded_work(queue, list, prepared, run, access_token) }
+        [@concurrency, job.tokens.size].min.times do
+          workers << Thread.new { guarded_work(queue, job, run) }
         end
         workers.each(&:join)
+        finished = true
       ensure
         run.halt
+        # A caller that is interrupted (Timeout, Thread#raise, Thread#kill) must not wait for requests in flight, so the
+        # workers are killed; each one closes its own connection while it unwinds.
+        workers.each(&:kill) unless finished
         workers.each(&:join)
       end
       raise run.fatal unless run.fatal.nil?
@@ -227,24 +286,27 @@ module NotifyFcm
 
     # A worker must never die with an exception that join would re-raise while the others keep running: anything
     # that is not a StandardError is parked and re-raised in the calling thread once every worker has exited.
-    def guarded_work(queue, list, prepared, run, access_token)
-      run.capture { work(queue, list, prepared, run, access_token) }
+    def guarded_work(queue, job, run)
+      run.capture { work(queue, job, run) }
     rescue Exception => e
       run.fail_hard(e)
     end
 
-    def work(queue, list, prepared, run, access_token)
-      session = Session.new(Connection.new(@endpoint, @connection_options), access_token)
-      until run.stopped?
-        index = next_index(queue)
-        break if index.nil?
-        token = list[index]
-        result = send_message(session, prepared.envelope(@validate_only, token), 'token', token, run)
-        run.record(index, result)
-        run.stop(request_error(result, session.token)) if request_level_failure?(result)
+    def work(queue, job, run)
+      connection = Connection.new(@endpoint, @connection_options)
+      begin
+        session = Session.new(connection, job.access_token)
+        until run.stopped?
+          index = next_index(queue)
+          break if index.nil?
+          token = job.tokens[index]
+          result = send_message(session, job.message.envelope(@validate_only, token, job.field), job.field, token, run)
+          run.record(index, result)
+          run.stop(request_error(result, session.token)) if request_level_failure?(result)
+        end
+      ensure
+        connection.close
       end
-    ensure
-      session.connection.close
     end
 
     def next_index(queue)
@@ -271,6 +333,7 @@ module NotifyFcm
         begin
           result = post(session, body, type, target)
         rescue TransportError
+          @pool.flush
           delay = @policy.error_delay(attempt)
           raise if delay.nil? || run.pause(delay)
           attempt += 1

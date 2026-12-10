@@ -11,6 +11,11 @@ require 'zlib'
 
 # Client for the Firebase Cloud Messaging HTTP v1 API.
 module NotifyFcm
+  # 1.x loaded cgi, so code that relied on it keeps working: the whole library where Ruby still ships it, only
+  # cgi/escape where it does not (requiring cgi there warns). The choice is data: whether cgi/core.rb is on the load path.
+  CGI_FEATURES = { true => 'cgi', false => 'cgi/escape' }.freeze
+  require CGI_FEATURES.fetch($LOAD_PATH.any? { |directory| File.exist?(File.join(directory, 'cgi', 'core.rb')) })
+
   FCM_ENDPOINT = 'https://fcm.googleapis.com'
   TOKEN_URI = 'https://oauth2.googleapis.com/token'
   SCOPE = 'https://www.googleapis.com/auth/firebase.messaging'
@@ -54,6 +59,7 @@ require_relative 'notify_fcm/credentials'
 require_relative 'notify_fcm/jwt'
 require_relative 'notify_fcm/token_cache'
 require_relative 'notify_fcm/connection'
+require_relative 'notify_fcm/connection_pool'
 require_relative 'notify_fcm/token_provider'
 require_relative 'notify_fcm/message'
 require_relative 'notify_fcm/result'

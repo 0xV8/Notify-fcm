@@ -22,18 +22,21 @@ class LegacyTest < NotifyFcmTest
 
   def test_NF_88_the_first_instance_prints_the_deprecation_once
     emulator = start_emulator
-    output = capture_stderr do
-      2.times { NOTIFY_FCM.new(emulator.account.to_h, endpoint: emulator.url, ca_file: TestTls.ca_file) }
+    output = with_deprecation_warnings(true) do
+      capture_stderr { 2.times { NOTIFY_FCM.new(emulator.account.to_h, endpoint: emulator.url, ca_file: TestTls.ca_file) } }
     end
     assert_equal 1, output.scan('[notify_fcm] DEPRECATION: NOTIFY_FCM is deprecated; use NotifyFcm::Client (see README). It will be removed in 3.0.').size
   end
 
-  def test_NF_80_legacy_server_keys_fail_immediately_with_migration_help
+  def test_NF_80_a_legacy_server_key_does_not_raise_and_sends_fail_without_network_traffic
     ['AAAAabc1234:' + 'x' * 140, 'AIza' + 'c' * 35].each do |key|
-      error = nil
-      capture_stderr { error = assert_raises(NotifyFcm::LegacyApiKeyError) { NOTIFY_FCM.new(key) } }
-      refute_includes error.message, key
-      assert_includes error.message, 'migrate-v1'
+      fcm = nil
+      with_env('GOOGLE_APPLICATION_CREDENTIALS', nil) do
+        output = capture_stderr { fcm = NOTIFY_FCM.new(key, endpoint: 'https://127.0.0.1:1') }
+        refute_includes output, key
+      end
+      fcm.body = 'B'
+      assert_equal({ status: 'failed', response: 'Authentication Error!' }, fcm.send_notification(['ok-1']))
     end
   end
 
@@ -60,7 +63,7 @@ class LegacyTest < NotifyFcmTest
                                              endpoint: emulator.url, token_uri: emulator.token_uri,
                                              ca_file: TestTls.ca_file)
     end
-    warning = output.lines.grep(/ignores unsupported options/)
+    warning = output.lines.grep(/NOTICE: NOTIFY_FCM ignores these options/)
     assert_equal 1, warning.size
     assert_includes warning.first, 'headers, verify, format'
     refute_includes warning.first, 'endpoint'
@@ -149,16 +152,21 @@ class LegacyTest < NotifyFcmTest
     end
   end
 
-  def test_NF_83_priority_nil_omits_both_and_other_values_raise
+  def test_NF_83_priority_nil_omits_both_and_other_values_are_ignored_with_one_notice
     setup_legacy
     @fcm.body = 'B'
     @fcm.send_notification(['ok-1'])
     refute sent_message.key?('apns')
     refute sent_message['android'].key?('priority')
-    ['urgent', 7, :low, ''].each do |value|
-      @fcm.priority = value
-      assert_raises(ArgumentError, value.inspect) { @fcm.send_notification(['ok-1']) }
+    output = capture_stderr do
+      ['urgent', 7, :low, ''].each do |value|
+        @fcm.priority = value
+        assert_equal 'success', @fcm.send_notification(['ok-1'])[:status], value.inspect
+        refute sent_message.key?('apns')
+        refute sent_message['android'].key?('priority')
+      end
     end
+    assert_equal 1, output.scan('NOTICE: NOTIFY_FCM ignores a priority').size
   end
 
   def test_NF_83_data_must_be_a_hash
@@ -177,7 +185,10 @@ class LegacyTest < NotifyFcmTest
     response = @fcm.send_notification(tokens)
     assert_equal :success, response[:status].to_sym
     body = response[:response]
-    assert_equal [nil, 2, 4, 0], [body['multicast_id'], body['success'], body['failure'], body['canonical_ids']]
+    assert_kind_of Integer, body['multicast_id']
+    assert_operator body['multicast_id'], :>, 0
+    assert_operator body['multicast_id'], :<, 2**63
+    assert_equal [2, 4, 0], [body['success'], body['failure'], body['canonical_ids']]
     errors = body['results'].map { |entry| entry['error'] }
     assert_equal [nil, 'NotRegistered', 'InvalidRegistration', 'MismatchSenderId', 'InvalidApnsCredential', nil], errors
     assert_match(%r{\A0:}, body['results'][0]['message_id'])
@@ -190,11 +201,11 @@ class LegacyTest < NotifyFcmTest
     assert_equal 'Json Fields are invalid', @fcm.send_notification(['payload_error-1'])[:response]
   end
 
-  def test_NF_84_other_error_codes_pass_through_verbatim
+  def test_NF_84_other_error_codes_are_invalid_parameters
     emulator = start_emulator(project_id: 'x')
     other = legacy_for(emulator, project_id: 'missing')
     other.body = 'B'
-    assert_equal 'NOT_FOUND', other.send_notification(['ok-1'])[:response]['results'].first['error']
+    assert_equal 'InvalidParameters', other.send_notification(['ok-1'])[:response]['results'].first['error']
   end
 
   def test_NF_85_request_level_outcomes
@@ -270,7 +281,7 @@ class LegacyTest < NotifyFcmTest
     setup_legacy
     @fcm.body = 'B'
     response = @fcm.send_notification(%w[ok-1 payload_error-2 ok-3])
-    assert_equal [nil, 'INVALID_ARGUMENT', 'Unavailable'], response[:response]['results'].map { |entry| entry['error'] }
+    assert_equal [nil, 'InvalidParameters', 'Unavailable'], response[:response]['results'].map { |entry| entry['error'] }
   end
 
   def test_NF_60_a_payload_error_quoting_the_token_text_is_json_fields_are_invalid
@@ -310,7 +321,7 @@ class LegacyTest < NotifyFcmTest
   def test_NF_86_send_with_an_array_still_sends_and_warns_once
     setup_legacy
     @fcm.body = 'B'
-    output = capture_stderr { 2.times { assert_equal 'success', @fcm.send(['ok-1'])[:status] } }
+    output = with_deprecation_warnings(true) { capture_stderr { 2.times { assert_equal 'success', @fcm.send(['ok-1'])[:status] } } }
     assert_equal 1, output.scan('DEPRECATION: NOTIFY_FCM#send(tokens) is deprecated; use #deliver(tokens)').size
     assert_equal 2, @emulator.messages.size
   end
@@ -328,12 +339,11 @@ class LegacyTest < NotifyFcmTest
     assert_empty @emulator.messages
   end
 
-  def test_NF_84_data_that_cannot_be_serialised_is_an_invalid_message
+  def test_NF_84_data_that_cannot_be_serialised_is_the_1x_json_fields_answer
     setup_legacy
     @fcm.body = 'B'
     @fcm.data = { 'nested' => { 'x' => Float::NAN } }
-    error = assert_raises(NotifyFcm::InvalidMessageError) { @fcm.send_notification(['ok-1']) }
-    assert_nil error.cause if error.respond_to?(:cause)
+    assert_equal({ status: 'failed', response: 'Json Fields are invalid' }, @fcm.send_notification(['ok-1']))
     assert_empty @emulator.messages
   end
 
@@ -354,10 +364,10 @@ class LegacyTest < NotifyFcmTest
     refute_includes @fcm.inspect, 'PRIVATE KEY'
   end
 
-  def test_NF_87_removed_1x_methods
+  def test_NF_87_the_1x_public_methods_are_restored
     setup_legacy
     %w[build_body message_body response_builder parse_response].each do |name|
-      refute @fcm.respond_to?(name, true), name
+      assert @fcm.respond_to?(name), name
     end
   end
 end

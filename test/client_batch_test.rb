@@ -104,12 +104,17 @@ class ClientBatchTest < NotifyFcmTest
 
   def test_NF_52_with_several_workers_the_failure_still_wins_and_nothing_is_lost
     setup_client(concurrency: 3)
-    tokens = %w[payload_error-0] + Array.new(30) { |index| "ok-#{index}" }
-    batch = @client.deliver_all(tokens, MESSAGE)
+    tokens = %w[payload_error-0] + Array.new(30) { |index| "gated_ok-#{index}" }
+    batch = nil
+    runner = Thread.new { batch = @client.deliver_all(tokens, MESSAGE) }
+    # The other two workers are held inside the emulator until the worker with the failing token has stopped the run.
+    wait_until { @emulator.send_requests.size >= 3 && worker_threads.size <= 2 }
+    @emulator.open_gate
+    join_all([runner])
     assert_kind_of NotifyFcm::RequestError, batch.error
     attempted = batch.results.compact.size
     assert_equal tokens.size - attempted, batch.pending_tokens.size
-    assert_operator attempted, :<, tokens.size
+    assert_equal 3, attempted
   end
 
   def test_NF_52_quota_exceeded_is_a_request_level_failure

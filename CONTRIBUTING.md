@@ -15,9 +15,10 @@ The unit suite needs no gems: `ruby -Ilib -Itest test/all.rb` works on any suppo
 |---|---|
 | `ruby -Ilib -Itest test/all.rb` or `rake` | whole unit suite |
 | `COVERAGE=1 bundle exec ruby -Ilib -Itest test/all.rb` or `rake coverage` | suite plus the 100% line and branch gate (Ruby 4.0) |
-| `WARNINGS_GATE=1 ruby -w -W:deprecated -Ilib -Itest test/all.rb` | fails on any Ruby warning that comes from `lib/` |
+| `WARNINGS_GATE=1 ruby -w -Ilib -Itest test/all.rb` | fails on any Ruby warning that comes from `lib/` |
 | `rake package_smoke` | builds the gem, installs it into an empty directory and sends through it |
 | `NOTIFY_FCM_LIVE=1 rake live` | opt-in checks against Google's real endpoints (no credentials) |
+| `bench/run.sh throughput\|deliver [LATENCY_MS [LIB_DIR]]` | benchmarks against the emulator in its own process (not packaged, not in CI; results: `docs/research/2026-12-09-performance-baseline.md`) |
 
 ## Rules
 
@@ -54,7 +55,16 @@ Every place where Ruby versions differ, and how the code handles it without test
    body (best effort). No test reaches it: `finish` did not raise after the socket was closed behind its back on Ruby 2.0,
    2.1, 2.5 or 4.0 (checked), so it is defensive only and has no line to cover.
 10. Access tokens are validated against RFC 6750 `b64token` because Net::HTTP before Ruby 2.3 accepts CR/LF in header values.
-11. SimpleCov and the warnings gate run on Ruby 4.0 only (`Gemfile`, CI job `coverage`).
+11. SimpleCov runs on Ruby 4.0 only (`Gemfile`, CI job `coverage`); the warnings gate runs in every CI test job on Ruby 2.4 to 4.0
+    (Ruby 2.4 to 2.6 reject `-W:deprecated`; `-w` also enables deprecation warnings on 2.7.2 and later).
+12. `cgi` (CC-63): `NotifyFcm::CGI_FEATURES` picks `cgi` or `cgi/escape` by whether `cgi/core.rb` is on `$LOAD_PATH`
+    (Ruby 4.0 ships only the `cgi/escape` part, and requiring `cgi` there warns under `-w`); a hash lookup, no branch.
+13. Deprecation warnings (NF-88): `Deprecation.enabled?` reads `Warning[:deprecated]` where `Warning.respond_to?(:[])`
+    (the `Warning` module itself is missing before Ruby 2.4, hence `defined?(::Warning)`), else `$VERBOSE`.
+14. `Connection::KEEP_ALIVE_SETTERS` keeps `keep_alive_timeout=` only where `Net::HTTP.method_defined?` reports it, and the
+    proxy arguments of `Net::HTTP.new` are data (`[]`, `[nil]` or host, port, user, password), so no version test is needed.
+15. Fork safety (NF-55): the pool compares `Process.pid` with the owner's; the connection tests use a real `fork`, and the
+    pool test injects the process id so that the code path is covered in-process (code that runs in a child does not count).
 
 ## Release steps
 

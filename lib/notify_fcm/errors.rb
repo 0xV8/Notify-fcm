@@ -17,6 +17,9 @@ module NotifyFcm
   class LegacyApiKeyError < ConfigurationError; end
 
   class InvalidMessageError < Error; end
+
+  # A top-level data key that FCM reserves.
+  class ReservedDataKeyError < InvalidMessageError; end
   class AuthenticationError < Error; end
 
   # +status+ is the HTTP status when the response status line had been read before the failure, else nil.

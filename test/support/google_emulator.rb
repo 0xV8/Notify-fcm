@@ -13,7 +13,8 @@ class GoogleEmulator
   SCENARIOS = [:ok, :unregistered, :invalid_token, :payload_error, :sender_mismatch, :third_party, :unauthenticated,
                :permission_denied, :quota, :unavailable, :internal, :html, :redirect, :oversize, :hangup, :slow,
                :garbage, :truncated, :gzip_garbage, :non_json, :quoting_payload, :echo_payload, :echo_forbidden,
-               :stalled_body, :bad_length, :garbled_notfound, :garbled_denied, :garbled_payload, :slow_unauthenticated].freeze
+               :stalled_body, :bad_length, :garbled_notfound, :garbled_denied, :garbled_payload, :slow_unauthenticated, :close_header,
+               :third_party_denied, :unspecified, :hold, :numeric_id, :throttled, :gated_unauthenticated, :gated_unavailable, :gated_ok].freeze
   JSON_HEADERS = { 'Content-Type' => 'application/json; charset=UTF-8' }.freeze
 
   attr_reader :account, :project_id, :server
@@ -28,6 +29,10 @@ class GoogleEmulator
     @retry_after = options.fetch(:retry_after, '0')
     @slow_seconds = options.fetch(:slow_seconds, 1.0)
     @echo_assertion = false
+    @hold_count = 1
+    @held = 0
+    @hold_signal = ConditionVariable.new
+    @gate_open = false
     @lock = Mutex.new
     @valid_tokens = {}
     @issued = []
@@ -36,22 +41,42 @@ class GoogleEmulator
     @token_requests = []
     @sends = []
     @server = TestServer.new(TestTls.server_context) { |request| route(request) }
+    # With :token_server the token endpoint listens on a port of its own, so a proxy can tell it from FCM.
+    @token_server = options[:token_server] ? TestServer.new(TestTls.server_context) { |request| route(request) } : nil
   end
 
   def url
     @server.url
   end
 
+  # Requests for a token named hold-* are answered only once +count+ of them are in flight at the same moment, so a
+  # test can make requests overlap without sleeping.
+  def hold_until(count)
+    @lock.synchronize do
+      @hold_count = count
+      @held = 0
+    end
+  end
+
+  # Requests for a token named gated_unauthenticated-* (401) or gated_unavailable-* (503) wait until the test opens the gate.
+  def open_gate
+    @lock.synchronize do
+      @gate_open = true
+      @hold_signal.broadcast
+    end
+  end
+
   def token_uri
-    "#{url}/token"
+    "#{(@token_server || @server).url}/token"
   end
 
   def stop
     @server.stop
+    @token_server.stop if @token_server
   end
 
   def errors
-    @server.errors
+    @server.errors + (@token_server ? @token_server.errors : [])
   end
 
   # Replies (scenario names) used, in order, for the next requests addressed to +token+.
@@ -157,8 +182,13 @@ class GoogleEmulator
     message = body['message']
     @lock.synchronize { @sends << body }
     target = message['token'] || message['fid'] || message['topic'] || message['condition']
-    scenario = @lock.synchronize { (@scripts[target] || []).shift } || scenario_for(target)
+    scenario = @lock.synchronize { (@scripts[target] || []).shift } || topic_as_token?(message) && :invalid_token || scenario_for(target)
     canned(scenario, bearer)
+  end
+
+  # Real FCM rejects a registration token that is a topic path (the legacy API accepted it in +to+).
+  def topic_as_token?(message)
+    message['token'].to_s.start_with?('/topics/')
   end
 
   def scenario_for(target)
@@ -193,12 +223,30 @@ class GoogleEmulator
     when :redirect then [302, { 'Location' => 'https://127.0.0.1:1/elsewhere' }, '']
     when :oversize then [200, JSON_HEADERS, '{"name":"' + 'x' * (NotifyFcm::Connection::MAX_BODY_BYTES + 1) + '"}']
     when :hangup then :hangup
+    when :third_party_denied
+      fcm_error(403, 'PERMISSION_DENIED', 'Permission denied for the third party service', 'THIRD_PARTY_PERMISSION_DENIED')
+    when :unspecified then fcm_error(500, 'INTERNAL', 'No more information is available', 'UNSPECIFIED_ERROR')
+    when :close_header then [200, JSON_HEADERS.merge('Connection' => 'close'), JSON.generate('name' => "projects/#{@project_id}/messages/0:1")]
     when :garbled_notfound then garbled(404, 'NOT_FOUND', 'UNREGISTERED')
     when :garbled_denied then garbled(403, 'PERMISSION_DENIED', nil)
     when :garbled_payload then garbled(400, 'INVALID_ARGUMENT', 'INVALID_ARGUMENT')
     when :slow_unauthenticated
       sleep(@slow_seconds)
       canned(:unauthenticated, bearer)
+    when :hold
+      hold
+      canned(:ok, bearer)
+    when :gated_unauthenticated
+      wait_for_gate
+      canned(:unauthenticated, bearer)
+    when :gated_ok
+      wait_for_gate
+      canned(:ok, bearer)
+    when :gated_unavailable
+      wait_for_gate
+      canned(:unavailable, bearer)
+    when :numeric_id then json_reply(200, 'name' => "projects/#{@project_id}/messages/#{rand(10**12) + 10**12}")
+    when :throttled then error_reply(429, 'RESOURCE_EXHAUSTED', 'Too many requests')
     when :slow
       sleep(@slow_seconds)
       canned(:ok, bearer)
@@ -206,6 +254,20 @@ class GoogleEmulator
     when :truncated then TestServer::Truncated.new(200, JSON_HEADERS, 100, '{"name"', 0)
     when :gzip_garbage then [200, { 'Content-Encoding' => 'gzip' }, 'this is not gzip data']
     when :non_json then [200, { 'Content-Type' => 'text/plain' }, 'OK']
+    end
+  end
+
+  def wait_for_gate
+    deadline = Time.now + 10
+    @lock.synchronize { @hold_signal.wait(@lock, 0.1) until @gate_open || Time.now > deadline }
+  end
+
+  def hold
+    deadline = Time.now + 10
+    @lock.synchronize do
+      @held += 1
+      @hold_signal.broadcast
+      @hold_signal.wait(@lock, 0.1) while @held < @hold_count && Time.now < deadline
     end
   end
 

@@ -5,7 +5,7 @@ require_relative 'test_helper'
 class TokenProviderTest < NotifyFcmTest
   def provider(emulator, overrides = {})
     credentials = NotifyFcm::Credentials.load(emulator.account.to_h, emulator.token_uri)
-    options = { ca_file: TestTls.ca_file, open_timeout: 2, read_timeout: 2 }.merge(overrides)
+    options = { cert_store: TestTls.cert_store, open_timeout: 2, read_timeout: 2 }.merge(overrides)
     NotifyFcm::TokenProvider::ServiceAccount.new(credentials, options)
   end
 
@@ -46,7 +46,7 @@ class TokenProviderTest < NotifyFcmTest
   def test_NF_22_concurrent_misses_may_exchange_twice_but_always_succeed
     emulator = start_emulator
     subject = provider(emulator)
-    tokens = Array.new(4) { Thread.new { subject.access_token } }.map(&:value)
+    tokens = values_of(Array.new(4) { Thread.new { subject.access_token } })
     assert tokens.all? { |token| token.start_with?('ya29.') }
     assert_operator emulator.token_requests.size, :<=, 4
   end
@@ -55,7 +55,7 @@ class TokenProviderTest < NotifyFcmTest
     emulator = start_emulator
     wrong = TestServiceAccount.new(key: TestServiceAccount.other_key)
     credentials = NotifyFcm::Credentials.load(wrong.to_h, emulator.token_uri)
-    subject = NotifyFcm::TokenProvider::ServiceAccount.new(credentials, ca_file: TestTls.ca_file, open_timeout: 2, read_timeout: 2)
+    subject = NotifyFcm::TokenProvider::ServiceAccount.new(credentials, cert_store: TestTls.cert_store, open_timeout: 2, read_timeout: 2)
     error = assert_raises(NotifyFcm::AuthenticationError) { subject.access_token }
     assert_includes error.message, 'invalid_grant: Invalid JWT Signature.'
     assertion = emulator.token_requests.first.form['assertion']

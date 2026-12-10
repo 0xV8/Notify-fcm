@@ -7,11 +7,11 @@ notify_fcm 2.0 is a small layered library with no runtime dependencies. Requirem
 
 | Layer | File | Responsibility |
 |---|---|---|
-| Facade | `legacy.rb` | deprecated `NOTIFY_FCM` (1.x API and result shape) on top of `Client` |
-| API | `client.rb` | `Client#deliver` / `#deliver_all`, `RetryPolicy`, batch workers, 401 refresh |
+| Facade | `legacy.rb` | deprecated `NOTIFY_FCM`: the 1.x pipeline (`build_body` → `message_body` → `response_builder` → `parse_response`) with only the transport replaced by `Client#deliver_all`; HTTParty-style class configuration |
+| API | `client.rb` | `Client#deliver` / `#deliver_all` / `#close`, `RetryPolicy`, batch workers, 401 refresh |
 | Domain | `message.rb`, `result.rb` | validated message copy; `Result` / `BatchResult` and `invalid_token?` |
 | Auth | `credentials.rb`, `jwt.rb`, `token_provider.rb`, `token_cache.rb` | service account, RS256 assertion, token exchange, process-wide cache |
-| Transport | `connection.rb` | one keep-alive HTTPS connection (`Net::HTTP`), timeouts, body cap, error translation |
+| Transport | `connection.rb`, `connection_pool.rb` | one keep-alive HTTPS connection (`Net::HTTP`: timeouts, proxy, shared CA store, body cap, error translation); the idle-connection pool of `deliver` |
 | Support | `errors.rb`, `deprecation.rb`, `version.rb` | error hierarchy, thread-safe warnings, version |
 
 Dependencies point downwards only; `Client` is the one place that knows both FCM and OAuth.
@@ -27,9 +27,31 @@ Dependencies point downwards only; `Client` is the one place that knows both FCM
    invalidates the used token and retries once with a new one (not counted as a retry); a second one, or a 403
    `PERMISSION_DENIED`, raises `AuthenticationError`. A 401 carrying `THIRD_PARTY_AUTH_ERROR` is a per-token result.
 
+## Connection reuse (`deliver`)
+
+`Client` owns a `ConnectionPool` (at most `concurrency` idle connections, 30 s idle limit). `deliver` takes an idle
+connection or opens one, and gives it back only after a complete response without `Connection: close`; a failed or timed
+out request closes it instead, and any `TransportError` closes every idle connection, so a retry never reuses a suspect
+socket. The pool remembers the process that owns its connections: a forked child drops them without closing (closing would
+send the parent's TLS shutdown) and opens its own. The pool's Mutex guards the list only, never I/O. `deliver_all`
+workers keep their own connections for the duration of the batch.
+
+`Connection.build_store` turns `ca_file:` and `ca_path:` into one `OpenSSL::X509::Store` when the client is built, and
+`Connection.proxy_arguments` turns `proxy:` into the arguments of `Net::HTTP.new`; both apply to FCM and the token endpoint.
+
+## Facade flow (`NOTIFY_FCM#send_notification`)
+
+1.x's checks, then `message_body` and `build_body` (overridable) produce the 1.x request body. `transport` maps it onto
+one v1 message (`notification`, `data`, `priority`, `time_to_live`, ...), sends every usable token through `deliver_all`
+(an element that is not a usable token becomes `InvalidRegistration` without a request) and turns the outcome into a
+response object with the `code` and `body` that 1.x's `parse_response` reads, so `response_builder` and `parse_response`
+run unchanged. A network failure re-raises its original exception, as in 1.x. Credentials that are not a service account
+(a server key, nil) fall back to `GOOGLE_APPLICATION_CREDENTIALS`, else sends return `'Authentication Error!'` without
+a request.
+
 ## Batch flow
 
-`deliver_all(tokens, message)` fetches the access token once, starts `min(concurrency, tokens.size)` threads that pop
+`deliver_all(tokens, message, target = 'token')` (the target is the message field: `token` or `fid`) fetches the access token once, starts `min(concurrency, tokens.size)` threads that pop
 indexes from a shared queue, each with its own `Connection`, and stores every `Result` at its index. A request-level
 failure (authentication, transport, a payload error, quota or a server error left after retries) stops dispatching and is
 exposed as `BatchResult#error`; untouched tokens are `pending_tokens`.
@@ -45,7 +67,10 @@ exposed as `BatchResult#error`; untouched tokens are `pending_tokens`.
 * **Secrets stay in `Credentials`.** Parse failures raise fixed messages after the `rescue` block (no `cause`).
 * **Capability differences are data, not version checks** (see CONTRIBUTING.md, "Compatibility points").
 * **Legacy facade maps, it does not emulate.** Per-token errors stay inside a "success" like 1.x, but anything that could
-  be mistaken for "prune this token" is reported under its own name.
+  be mistaken for "prune this token" is reported under its own name (payload errors are `InvalidParameters`).
+* **One transport layer.** The facade has no HTTP code of its own: it calls the modern `Client`.
+* **Notices are `Kernel#warn` lines.** Deprecations only while Ruby's deprecation warnings are on; operational notices
+  always, once per process each.
 
 ## Tests
 

@@ -142,6 +142,34 @@ class CredentialsTest < NotifyFcmTest
     end
   end
 
+  def test_NF_12_every_aaaa_shape_and_the_aiza_shape_is_recognised
+    shapes = ['AAAAabc1234:APA91bHun4MxP5egoKMwt2KZFBaFUH-1RYqx', 'AAAA1234567:short', 'AAAAx:y', 'AAAAab_-12:APA91b_-z',
+              'AIza' + 'Sy-_' * 8 + 'abc']
+    shapes.each { |key| assert_raises(NotifyFcm::LegacyApiKeyError, key) { load(key) } }
+    ['AAAA:x', 'AAAAabc', 'BBBBabc1234:x', 'AIza-short', 'key=AAAAabc1234:x'].each do |text|
+      assert_raises(NotifyFcm::ConfigurationError, text) { load(text) }
+    end
+  end
+
+  def test_NF_12_the_message_names_both_routes_and_does_not_echo_the_key
+    key = 'AAAAabc1234:' + 'x' * 140
+    error = assert_raises(NotifyFcm::LegacyApiKeyError) { load(key) }
+    assert_includes error.message, 'service-account JSON'
+    assert_includes error.message, 'GOOGLE_APPLICATION_CREDENTIALS'
+    assert_includes error.message, 'NOTIFY_FCM'
+    refute_includes error.message, key
+  end
+
+  def test_NF_80_account_input_tells_service_accounts_from_everything_else
+    assert NotifyFcm::Credentials.account_input?(account.to_h)
+    assert NotifyFcm::Credentials.account_input?(" \n#{account.to_json}")
+    assert NotifyFcm::Credentials.account_input?(StringIO.new(account.to_json))
+    with_tempfile(account.to_json) { |path| assert NotifyFcm::Credentials.account_input?("#{path}\n") }
+    [nil, 'API-KEY', 'AAAAabc1234:xyz', '/nonexistent/file.json', "bad\0path", "\xff".dup.force_encoding('UTF-8'), 5, :sym].each do |source|
+      refute NotifyFcm::Credentials.account_input?(source), source.inspect
+    end
+  end
+
   def test_NF_12_surrounding_whitespace_does_not_hide_a_legacy_key
     key = 'AAAAabc1234:' + 'x' * 140
     ["#{key}\n", "  #{key}\r\n", "\n#{'AIza' + 'a' * 35} "].each do |text|

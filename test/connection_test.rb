@@ -4,7 +4,7 @@ require_relative 'test_helper'
 
 class ConnectionTest < NotifyFcmTest
   def connect(server, options = {})
-    NotifyFcm::Connection.new(server.url, { ca_file: TestTls.ca_file, open_timeout: 2, read_timeout: 2,
+    NotifyFcm::Connection.new(server.url, { cert_store: TestTls.cert_store, open_timeout: 2, read_timeout: 2,
                                             write_timeout: 2 }.merge(options))
   end
 
@@ -35,8 +35,8 @@ class ConnectionTest < NotifyFcmTest
 
   def test_NF_30_base_path_is_prefixed_and_an_empty_path_becomes_a_slash
     server = json_server
-    NotifyFcm::Connection.new("#{server.url}/prefix/", ca_file: TestTls.ca_file).post('/a', {}, '')
-    NotifyFcm::Connection.new(server.url, ca_file: TestTls.ca_file).post('', {}, '')
+    NotifyFcm::Connection.new("#{server.url}/prefix/", cert_store: TestTls.cert_store).post('/a', {}, '')
+    NotifyFcm::Connection.new(server.url, cert_store: TestTls.cert_store).post('', {}, '')
     assert_equal ['/prefix/a', '/'], server.requests.map(&:path)
   end
 
@@ -148,7 +148,7 @@ class ConnectionTest < NotifyFcmTest
     url = closed.url
     closed.stop
     error = assert_raises(NotifyFcm::TransportError) do
-      NotifyFcm::Connection.new(url, ca_file: TestTls.ca_file, open_timeout: 1).post('/x', {}, '{}')
+      NotifyFcm::Connection.new(url, cert_store: TestTls.cert_store, open_timeout: 1).post('/x', {}, '{}')
     end
     assert_kind_of SystemCallError, error.original
   end

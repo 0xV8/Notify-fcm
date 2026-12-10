@@ -1,77 +1,67 @@
-require 'httparty'
-require 'uri'
+# frozen_string_literal: true
+
 require 'json'
-require 'cgi'
+require 'net/http'
+require 'openssl'
+require 'thread'
+require 'time'
+require 'timeout'
+require 'uri'
+require 'zlib'
 
-class NOTIFY_FCM
-  include HTTParty
-  attr_accessor :body,  :title, :icon, :sound, :vibrate, :color, :priority
-  base_uri 'https://fcm.googleapis.com/fcm'
+# Client for the Firebase Cloud Messaging HTTP v1 API.
+module NotifyFcm
+  # 1.x loaded cgi, so code that relied on it keeps working: the whole library where Ruby still ships it, only
+  # cgi/escape where it does not (requiring cgi there warns). The choice is data: whether cgi/core.rb is on the load path.
+  CGI_FEATURES = { true => 'cgi', false => 'cgi/escape' }.freeze
+  require CGI_FEATURES.fetch($LOAD_PATH.any? { |directory| File.exist?(File.join(directory, 'cgi', 'core.rb')) })
 
-  # constants
-  # NOTIFICATION_BASE_URI = 'https://android.googleapis.com/gcm'
+  FCM_ENDPOINT = 'https://fcm.googleapis.com'
+  TOKEN_URI = 'https://oauth2.googleapis.com/token'
+  SCOPE = 'https://www.googleapis.com/auth/firebase.messaging'
+  # Token endpoints a service-account file may name; any other value is refused so that a
+  # supplied credentials file cannot make the gem send signed assertions to an arbitrary host.
+  GOOGLE_TOKEN_URIS = [
+    'https://oauth2.googleapis.com/token',
+    'https://accounts.google.com/o/oauth2/token',
+    'https://www.googleapis.com/oauth2/v4/token'
+  ].freeze
 
-  def initialize(api_key, options = {})
-    @api_key = api_key
-    @options = options
-  end
-
-  def send_notification(registration_ids, options = {})
-
-  raise ArgumentError, 'Api Key not Found' unless !@api_key.nil?
-  raise ArgumentError, 'Body is missing' unless !body.nil?
-  raise ArgumentError, 'DeviceToken not Found' unless !registration_ids.empty?
-
-    message = message_body()
-    body = build_body(registration_ids, message)
-    params = {
-      body: body.to_json,
-      headers: {
-        'Authorization' => "key=#{@api_key}",
-        'Content-Type' => 'application/json'
-      }
-    }
-
-    response = self.class.post('/send', params.merge(@options))
-    response_builder(response)
-  end
-
-  alias send send_notification
-
-  def build_body(registration_ids, options = {})
-      { registration_ids: registration_ids }.merge(options)
-  end
-
-  def message_body()
-     {notification: { body: body, title: title, icon: icon, sound: sound, vibrate: true, color: color, priority: priority}}
-  end
-
-  def response_builder(response)
-    parse_response(response)
-  end
-
-  def parse_response(response_body)
-    response_data = {}
-    res_body = response_body.body || {}
-    case response_body.code
-    when 200
-      body = JSON.parse(res_body) unless res_body.empty?
-      response_data[:status] = 'success'
-      response_data[:response] = body || {}
-    when 400
-      response_data[:status] = 'failed'
-      response_data[:response] = 'Json Fields are invalid'
-    when 401
-      response_data[:status] = 'failed'
-      response_data[:response] = 'Authentication Error!'
-    when 503
-      response_data[:status] = 'failed'
-      response_data[:response] = 'Server is temporarily unavailable.'
-    when 500..599
-      response_data[:status] = 'failed'
-      response_data[:response] = 'FCM internal server error!'
+  # Parses +text+ into a Hash, or returns nil. The parser error is dropped on purpose: its message can
+  # quote the source text (for example a private key).
+  def self.parse_json_object(text)
+    data = begin
+      JSON.parse(text.to_s)
+    rescue JSON::ParserError, EncodingError
+      nil
     end
-    response_data
+    data.is_a?(Hash) ? data : nil
   end
 
+  # Server text with invalid UTF-8 gets the bad bytes replaced (the UTF-16 round trip is `String#scrub` for Ruby 2.0),
+  # so parsing, matching and filtering it can never raise.
+  def self.utf8_text(text)
+    return text if text.valid_encoding?
+    text.encode(Encoding::UTF_16LE, invalid: :replace).encode(Encoding::UTF_8)
+  end
+
+  # Replaces every occurrence of each secret (JWT assertion, access token) in text that came from a server, which
+  # may echo the request.
+  def self.filter_secrets(text, secrets)
+    secrets.inject(text.to_s) { |memo, secret| memo.gsub(secret, '[FILTERED]') }
+  end
 end
+
+require_relative 'notify_fcm/version'
+require_relative 'notify_fcm/errors'
+require_relative 'notify_fcm/deprecation'
+require_relative 'notify_fcm/credentials'
+require_relative 'notify_fcm/jwt'
+require_relative 'notify_fcm/token_cache'
+require_relative 'notify_fcm/connection'
+require_relative 'notify_fcm/connection_pool'
+require_relative 'notify_fcm/token_provider'
+require_relative 'notify_fcm/message'
+require_relative 'notify_fcm/result'
+require_relative 'notify_fcm/client'
+require_relative 'notify_fcm/legacy'

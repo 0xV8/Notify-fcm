@@ -2,7 +2,7 @@
 
 require_relative 'test_helper'
 
-# One regression test per finding of docs/research/2026-12-09-audit.md.
+# One regression test per finding (NF-A*) in notify_fcm 1.x.
 class AuditRegressionTest < NotifyFcmTest
   ROOT = File.expand_path('..', __dir__)
 

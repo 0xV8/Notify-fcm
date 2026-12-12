@@ -5,8 +5,8 @@ require 'open3'
 require 'stringio'
 
 # CC-60 / CC-61: code written for notify_fcm 1.x keeps running. The 1.x README example runs verbatim against the
-# emulator, configured only through GOOGLE_APPLICATION_CREDENTIALS and NOTIFY_FCM.default_options. One test per row
-# of docs/research/2026-12-09-compatibility-audit.md follows.
+# emulator, configured only through GOOGLE_APPLICATION_CREDENTIALS and NOTIFY_FCM.default_options. One test per
+# old-versus-new difference follows.
 class LegacyCompatTest < NotifyFcmTest
   include LegacyFacadeSetup
 

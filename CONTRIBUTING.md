@@ -18,7 +18,7 @@ The unit suite needs no gems: `ruby -Ilib -Itest test/all.rb` works on any suppo
 | `WARNINGS_GATE=1 ruby -w -Ilib -Itest test/all.rb` | fails on any Ruby warning that comes from `lib/` |
 | `rake package_smoke` | builds the gem, installs it into an empty directory and sends through it |
 | `NOTIFY_FCM_LIVE=1 rake live` | opt-in checks against Google's real endpoints (no credentials) |
-| `bench/run.sh throughput\|deliver [LATENCY_MS [LIB_DIR]]` | benchmarks against the emulator in its own process (not packaged, not in CI; results: `docs/research/2026-12-09-performance-baseline.md`) |
+| `bench/run.sh throughput\|deliver [LATENCY_MS [LIB_DIR]]` | benchmarks against the emulator in its own process (not packaged, not in CI) |
 
 ## Rules
 
@@ -27,7 +27,8 @@ The unit suite needs no gems: `ruby -Ilib -Itest test/all.rb` works on any suppo
 * Every change ships with tests. Gates: 100% line and branch coverage with no exclusions (`grep -rn nocov lib` is empty),
   warnings gate, package smoke, and a named regression test per audit finding.
 * Lib code must run on Ruby 2.0: no `&.`, `<<~`, `match?`, `sum`, `Hash#compact`/`dig`/`transform_*`, required keyword
-  arguments, `rescue` directly in `do...end` blocks and so on (full list: contract CC-2; `test/lib_style_test.rb` checks it).
+  arguments, `rescue` directly in `do...end` blocks and so on (`test/lib_style_test.rb` has the list and
+  checks it). IDs such as `NF-13` or `CC-63` in comments and test names are requirement numbers.
 * A public method that takes a Hash positional argument must not also take keyword arguments (Ruby 2.x turns the trailing
   Hash into keywords). `deliver` and `deliver_all` take no keyword arguments.
 * No version-conditional `if`/`case`/ternary in `lib/`; capability differences are data-driven (below).

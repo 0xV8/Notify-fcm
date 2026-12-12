@@ -298,8 +298,7 @@ see [CONTRIBUTING.md](https://github.com/0xV8/Notify-fcm/blob/master/CONTRIBUTIN
 * A credentials file may only name Google's token endpoints.
 * Response bodies are capped at 1 MiB; connections have open, read and write timeouts.
 
-See [SECURITY.md](https://github.com/0xV8/Notify-fcm/blob/master/SECURITY.md). More: [architecture](https://github.com/0xV8/Notify-fcm/blob/master/docs/architecture/overview.md), [changelog](https://github.com/0xV8/Notify-fcm/blob/master/docs/releases/CHANGELOG.md),
-[contract](https://github.com/0xV8/Notify-fcm/blob/master/docs/contracts/v2.0.0-contract.md), [audit](https://github.com/0xV8/Notify-fcm/blob/master/docs/research/2026-12-09-audit.md).
+See [SECURITY.md](https://github.com/0xV8/Notify-fcm/blob/master/SECURITY.md) and the [changelog](https://github.com/0xV8/Notify-fcm/blob/master/docs/releases/CHANGELOG.md).
 
 ## License
 

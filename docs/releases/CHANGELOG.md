@@ -2,8 +2,7 @@
 
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
-Finding IDs (`NF-A*`) refer to [`docs/research/2026-12-09-audit.md`](../research/2026-12-09-audit.md); requirement IDs to
-[`docs/contracts/v2.0.0-contract.md`](../contracts/v2.0.0-contract.md).
+IDs such as `NF-A2` (a finding in 1.x) and `NF-13` or `CC-60` (a requirement) also appear in comments and test names.
 
 ## [2.0.0] - 2026-12-09
 

@@ -133,7 +133,7 @@ On `cbfc34e` the results are the same as listed. `notify_fcm_repro.rb` ran as wr
 
 ## Speed
 
-`bench/run.sh throughput` and `deliver` ran from the `cbfc34e` export on Ruby 4.0.7 with the installed gem's `lib` as the third argument (so the installed files were measured), and compared with the "After (phase 2)" tables. The host load average was about 2 (another agent was running), higher than in the first pass. This evaluation counts a figure more than 20% above the recorded one as a regression.
+`bench/run.sh throughput` and `deliver` ran from the `cbfc34e` export on Ruby 4.0.7 with the installed gem's `lib` as the third argument (so the installed files were measured), and compared with the "After (phase 2)" tables. The host load average was about 2 (other work was running on the host), higher than in the first pass. This evaluation counts a figure more than 20% above the recorded one as a regression.
 
 | | recorded | `3783d01` (pass 1, median) | `cbfc34e` (3 runs, median) |
 |---|---|---|---|

@@ -2,6 +2,8 @@
 
 Send push notifications to Android, iOS and web clients through the **Firebase Cloud Messaging HTTP v1 API**.
 
+Source code: [GitHub](https://github.com/0xV8/Notify-fcm) | [Issues](https://github.com/0xV8/Notify-fcm/issues) | [Changelog](https://github.com/0xV8/Notify-fcm/blob/master/docs/releases/CHANGELOG.md)
+
 * No runtime dependencies: only the Ruby standard library (`net/http`, `openssl`, `json`).
 * Service-account (OAuth 2.0) authentication with a shared, thread-safe token cache.
 * Bounded retries with exponential backoff, `Retry-After` support and one automatic access-token refresh.
@@ -11,36 +13,55 @@ Send push notifications to Android, iOS and web clients through the **Firebase C
 > **Version 2.0 is a rewrite.** Google shut down the legacy FCM API (`/fcm/send`, server keys) in June 2024, so notify_fcm 1.x
 > can no longer deliver anything. If you used a server key, follow the [migration guide](#migrating-from-a-server-key-to-a-service-account) or [Upgrading from 1.x](#upgrading-from-1x).
 
-## Installation
+## How to use
 
-```ruby
-gem 'notify_fcm', '~> 2.0'
-```
+1. **Get a service-account key.** In the [Firebase console](https://console.firebase.google.com/) open **Project settings** >
+   **Service accounts** > **Generate new private key** and save the JSON file. It is a secret: keep it out of git (add its
+   name to `.gitignore`) and store it like a password. The account needs the *Firebase Cloud Messaging API Admin* role, which
+   the default `firebase-adminsdk` account has.
+2. **Install the gem.** Add it to your Gemfile, or run `gem install notify_fcm`:
 
-or `gem install notify_fcm`.
+   ```ruby
+   gem 'notify_fcm', '~> 2.0'
+   ```
 
-## Quick start
+3. **Point the client at the key**, either by path or through the `GOOGLE_APPLICATION_CREDENTIALS` environment variable
+   (see [Credentials](#credentials)):
 
-```ruby
-require 'notify_fcm'
+   ```ruby
+   require 'notify_fcm'
 
-fcm = NotifyFcm::Client.new(credentials: '/path/to/service-account.json')
+   fcm = NotifyFcm::Client.new(credentials: '/path/to/service-account.json')
+   # or: export GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json
+   #     fcm = NotifyFcm::Client.new
+   ```
 
-result = fcm.deliver(
-  'token' => device_token,
-  'notification' => { 'title' => 'Hello', 'body' => 'From notify_fcm' },
-  'data' => { 'order_id' => '1234' }
-)
+4. **Get a device token from your client app.** The Android, iOS or web app asks the Firebase SDK for its registration
+   token and sends it to your server; see [Retrieve the current registration token](https://firebase.google.com/docs/cloud-messaging/manage-tokens#retrieve-and-store-registration-tokens).
+5. **Send one message and handle the result.** `device_token` is the token from step 4; `Device` stands for your own model
+   that stores tokens (it is not part of the gem):
 
-if result.success?
-  puts result.message_id
-elsif result.invalid_token?
-  # FCM says this token is unusable (UNREGISTERED or malformed): delete it.
-  Device.where(token: result.token).delete_all
-else
-  warn "#{result.error_code}: #{result.error_message}"
-end
-```
+   ```ruby
+   result = fcm.deliver(
+     'token' => device_token,
+     'notification' => { 'title' => 'Hello', 'body' => 'From notify_fcm' },
+     'data' => { 'order_id' => '1234' }
+   )
+
+   if result.success?
+     puts result.message_id
+   elsif result.invalid_token?
+     # FCM says this token is unusable (UNREGISTERED or malformed): delete it.
+     Device.where(token: result.token).delete_all
+   else
+     warn "#{result.error_code}: #{result.error_message}"
+   end
+   ```
+
+6. **Send to many devices** with `fcm.deliver_all(tokens, message)`, where `tokens` is an Array of device tokens and `message`
+   has no target. It returns a `BatchResult`; see the example under [API summary](#api-summary).
+7. **Coming from 1.x?** Your existing code keeps working once `GOOGLE_APPLICATION_CREDENTIALS` names the key file from step 1;
+   that is the one required step. Read [Upgrading from 1.x](#upgrading-from-1x) first.
 
 The message is an [FCM v1 `Message`](https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages#Message)
 Hash (String or Symbol keys, nested). Your Hash is copied, never modified.
@@ -267,7 +288,7 @@ prints one notice naming the account it picked up.
 ## Ruby support
 
 MRI 2.0 through 4.0 (the CI matrix runs every minor version). The suite uses no gems beyond the standard library;
-see [CONTRIBUTING.md](CONTRIBUTING.md#compatibility-points) for the compatibility points.
+see [CONTRIBUTING.md](https://github.com/0xV8/Notify-fcm/blob/master/CONTRIBUTING.md#compatibility-points) for the compatibility points.
 
 ## Security notes
 
@@ -277,9 +298,9 @@ see [CONTRIBUTING.md](CONTRIBUTING.md#compatibility-points) for the compatibilit
 * A credentials file may only name Google's token endpoints.
 * Response bodies are capped at 1 MiB; connections have open, read and write timeouts.
 
-See [SECURITY.md](SECURITY.md). More: [architecture](docs/architecture/overview.md), [changelog](docs/releases/CHANGELOG.md),
-[contract](docs/contracts/v2.0.0-contract.md), [audit](docs/research/2026-12-09-audit.md).
+See [SECURITY.md](https://github.com/0xV8/Notify-fcm/blob/master/SECURITY.md). More: [architecture](https://github.com/0xV8/Notify-fcm/blob/master/docs/architecture/overview.md), [changelog](https://github.com/0xV8/Notify-fcm/blob/master/docs/releases/CHANGELOG.md),
+[contract](https://github.com/0xV8/Notify-fcm/blob/master/docs/contracts/v2.0.0-contract.md), [audit](https://github.com/0xV8/Notify-fcm/blob/master/docs/research/2026-12-09-audit.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Copyright (c) 2017 Vipin Kumar.
+MIT, see [LICENSE](https://github.com/0xV8/Notify-fcm/blob/master/LICENSE). Copyright (c) 2017 Vipin Kumar.

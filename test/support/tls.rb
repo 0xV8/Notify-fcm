@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'openssl'
+require_relative 'test_keys'
 require 'fileutils'
 require 'tempfile'
 require 'tmpdir'
@@ -71,13 +72,13 @@ module TestTls
 
   def self.build
     return if defined?(@built) && @built
-    ca_key = OpenSSL::PKey::RSA.new(2048)
+    ca_key = TestKeys.rsa
     ca_cert = certificate('/CN=notify_fcm test CA', ca_key, nil, ca_key) do |factory|
       [factory.create_extension('basicConstraints', 'CA:TRUE', true),
        factory.create_extension('keyUsage', 'keyCertSign,cRLSign', true),
        factory.create_extension('subjectKeyIdentifier', 'hash', false)]
     end
-    @server_key = OpenSSL::PKey::RSA.new(2048)
+    @server_key = TestKeys.rsa
     @server_cert = certificate('/CN=127.0.0.1', @server_key, ca_cert, ca_key) do |factory|
       [factory.create_extension('basicConstraints', 'CA:FALSE', true),
        factory.create_extension('keyUsage', 'digitalSignature,keyEncipherment', true),

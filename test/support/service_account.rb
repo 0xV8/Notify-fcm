@@ -2,17 +2,18 @@
 
 require 'json'
 require 'openssl'
+require_relative 'test_keys'
 
 # A service account with a runtime-generated RSA key, serialised the way Google issues it (PKCS#8).
 class TestServiceAccount
   attr_reader :key, :client_email, :private_key_id, :project_id
 
   def self.shared_key
-    @shared_key ||= OpenSSL::PKey::RSA.new(2048)
+    @shared_key ||= TestKeys.rsa
   end
 
   def self.other_key
-    @other_key ||= OpenSSL::PKey::RSA.new(2048)
+    @other_key ||= TestKeys.rsa
   end
 
   # PKCS#8 PrivateKeyInfo built through ASN.1, so that it works with every openssl version.

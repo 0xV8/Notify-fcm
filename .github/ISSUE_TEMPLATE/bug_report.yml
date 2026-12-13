@@ -1,0 +1,42 @@
+name: Bug report
+description: Report something that does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never paste private keys, service-account files, access tokens or passwords. Replace them with placeholders.
+  - type: input
+    id: gem_version
+    attributes:
+      label: Gem version
+      placeholder: for example 2.0.0
+    validations:
+      required: true
+  - type: input
+    id: ruby_version
+    attributes:
+      label: Ruby version
+      description: Output of `ruby -v`.
+    validations:
+      required: true
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: snippet
+    attributes:
+      label: Minimal snippet
+      description: The smallest code that shows the problem, with secrets removed.
+      render: ruby
+    validations:
+      required: true

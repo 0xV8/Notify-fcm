@@ -257,7 +257,7 @@ class ClientOptionsTest < NotifyFcmTest
   # A store built from ca_file or ca_path must not trust the system CAs. SSL_CERT_FILE is where set_default_paths looks,
   # so a runtime-generated root placed there stands in for a system CA on every machine.
   def test_NF_56_the_store_trusts_exactly_the_given_ca_and_not_the_system_cas
-    key = OpenSSL::PKey::RSA.new(2048)
+    key = TestKeys.rsa
     system_root = TestTls.certificate('/CN=notify_fcm pretend system root', key, nil, key) do |factory|
       [factory.create_extension('basicConstraints', 'CA:TRUE', true)]
     end

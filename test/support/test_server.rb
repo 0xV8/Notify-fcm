@@ -68,10 +68,10 @@ class TestServer
     @stopping = true
     wake_acceptor
     @tcp.close unless @tcp.closed?
-    @lock.synchronize { @clients.dup }.each { |client| interrupt(client) }
-    ([@acceptor] + @lock.synchronize { @threads.dup }).each do |thread|
-      thread.kill unless thread.join(2)
-    end
+    join_or_kill(@acceptor)
+    clients, threads = @lock.synchronize { [@clients.dup, @threads.dup] }
+    clients.each { |client| interrupt(client) }
+    threads.each { |thread| join_or_kill(thread) }
   end
 
   private
@@ -81,6 +81,10 @@ class TestServer
     TCPSocket.new('127.0.0.1', @port).close
   rescue SystemCallError, IOError
     nil
+  end
+
+  def join_or_kill(thread)
+    thread.kill if thread && !thread.join(2)
   end
 
   def spawn_thread(&block)
@@ -100,9 +104,12 @@ class TestServer
         close_quietly(client)
         break
       end
-      id = @lock.synchronize { @clients << client; @connections += 1 }
-      thread = spawn_thread { serve(client, id) }
-      @lock.synchronize { @threads << thread }
+      @lock.synchronize do
+        @clients << client
+        @connections += 1
+        id = @connections
+        @threads << spawn_thread { serve(client, id) }
+      end
     end
   end
 

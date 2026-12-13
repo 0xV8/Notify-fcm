@@ -302,6 +302,14 @@ see [CONTRIBUTING.md](https://github.com/0xV8/Notify-fcm/blob/master/CONTRIBUTIN
 
 See [SECURITY.md](https://github.com/0xV8/Notify-fcm/blob/master/SECURITY.md) and the [changelog](https://github.com/0xV8/Notify-fcm/blob/master/docs/releases/CHANGELOG.md).
 
+## Contributing and support
+
+* [CONTRIBUTING.md](https://github.com/0xV8/Notify-fcm/blob/master/CONTRIBUTING.md): setup, commands and rules for pull requests.
+* [Discussions](https://github.com/0xV8/Notify-fcm/discussions): questions and ideas.
+* [Issues](https://github.com/0xV8/Notify-fcm/issues): bug reports and feature requests.
+* [SECURITY.md](https://github.com/0xV8/Notify-fcm/blob/master/SECURITY.md): report vulnerabilities privately.
+* [Code of conduct](https://github.com/0xV8/Notify-fcm/blob/master/.github/CODE_OF_CONDUCT.md).
+
 ## License
 
 MIT, see [LICENSE](https://github.com/0xV8/Notify-fcm/blob/master/LICENSE). Copyright (c) 2017 Vipin Kumar.

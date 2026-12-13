@@ -1,5 +1,7 @@
 # notify_fcm
 
+[![CI](https://github.com/0xV8/Notify-fcm/actions/workflows/ci.yml/badge.svg)](https://github.com/0xV8/Notify-fcm/actions/workflows/ci.yml) [![Gem Version](https://img.shields.io/gem/v/notify_fcm)](https://rubygems.org/gems/notify_fcm)
+
 Send push notifications to Android, iOS and web clients through the **Firebase Cloud Messaging HTTP v1 API**.
 
 Source code: [GitHub](https://github.com/0xV8/Notify-fcm) | [Issues](https://github.com/0xV8/Notify-fcm/issues) | [Changelog](https://github.com/0xV8/Notify-fcm/blob/master/docs/releases/CHANGELOG.md)
